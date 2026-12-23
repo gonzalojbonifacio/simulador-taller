@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+.venv/
+
+# Se regenera con: python simulador/main.py
+simulador/salida/taller.db
+simulador/salida/resultados.json

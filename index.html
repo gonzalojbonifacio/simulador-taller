@@ -1,0 +1,421 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Simulador de flujo y kanban</title>
+<style>
+:root {
+  color-scheme: light;
+  --plano: #f9f9f9; --sup: #ffffff; --tinta: #191919; --tinta2: #666666;
+  --reja: #e7e7e7; --eje: #c2c2c2; --borde: rgba(11,11,11,.10);
+  --s1: #257de0; --s2: #f47230; --s3: #00b894; --s4: #f2a600; --s5: #ee7fac;
+  --bien: #006c10; --mal: #b3261e;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --plano: #0b0b0b; --sup: #191919; --tinta: #efefef; --tinta2: #9c9c9c;
+    --reja: #303030; --eje: #474747; --borde: rgba(255,255,255,.10);
+    --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05; --s5: #e24d8b;
+    --bien: #53c556; --mal: #f2827a;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--plano); color: var(--tinta);
+  font: 15px/1.55 system-ui, -apple-system, "Segoe UI", sans-serif; }
+main { max-width: 1080px; margin: 0 auto; padding: 32px 16px 64px; }
+h1 { font-size: 28px; line-height: 1.2; margin: 0 0 8px; text-wrap: balance; }
+h2 { font-size: 20px; line-height: 1.3; margin: 48px 0 4px; text-wrap: balance; }
+h3 { font-size: 14px; margin: 0 0 12px; font-weight: 600; }
+p { max-width: 70ch; margin: 0 0 16px; }
+.suave { color: var(--tinta2); }
+.tarjeta { background: var(--sup); border: 1px solid var(--borde); border-radius: 8px; padding: 16px; min-width: 0; }
+.rejilla { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); }
+.cifras { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr)); margin: 16px 0; }
+.cifra b { display: block; font-size: 28px; line-height: 1.25; font-weight: 600; }
+.cifra span { display: block; color: var(--tinta2); font-size: 13px; }
+.cifra .bien { color: var(--bien); } .cifra .mal { color: var(--mal); }
+svg { display: block; width: 100%; height: auto; overflow: visible; }
+svg text { fill: var(--tinta2); font-size: 12px; font-family: inherit; }
+svg text.fuerte { fill: var(--tinta); }
+.marca { cursor: default; outline: none; }
+.marca:hover .pinta, .marca:focus-visible .pinta { filter: brightness(1.12); }
+.marca:focus-visible .foco { stroke: var(--tinta); stroke-width: 2; }
+.guia { opacity: 0; } .marca:hover .guia, .marca:focus-visible .guia { opacity: .6; }
+.leyenda { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 13px; color: var(--tinta2); margin-top: 12px; }
+.leyenda i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; }
+label { font-size: 14px; }
+select { font: inherit; color: inherit; background: var(--sup); border: 1px solid var(--eje);
+  border-radius: 6px; padding: 6px 10px; margin-left: 8px; max-width: 100%; }
+details { margin-top: 12px; font-size: 14px; }
+summary { cursor: pointer; color: var(--tinta2); }
+.tabla { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; margin-top: 8px; font-size: 14px; }
+th, td { text-align: right; padding: 6px 12px 6px 0; border-bottom: 1px solid var(--reja);
+  font-variant-numeric: tabular-nums; white-space: nowrap; }
+th { font-weight: 600; color: var(--tinta2); }
+th:first-child, td:first-child { text-align: left; }
+#globo { position: fixed; z-index: 5; pointer-events: none; background: var(--sup); color: var(--tinta);
+  border: 1px solid var(--borde); box-shadow: 0 4px 16px rgba(0,0,0,.18); border-radius: 6px;
+  padding: 8px 12px; font-size: 13px; max-width: 280px; visibility: hidden; }
+#globo b { display: block; font-size: 15px; } #globo span { display: block; color: var(--tinta2); }
+</style>
+</head>
+<body>
+<main>
+  <h1>¿Qué acorta de verdad la entrega en este taller?</h1>
+  <p class="suave" id="intro"></p>
+  <p id="hallazgo"></p>
+
+  <h2>Efecto de cada cambio</h2>
+  <p class="suave" id="nota-comparacion"></p>
+  <div class="tarjeta"><div id="comparacion"></div>
+    <details><summary>Ver tabla</summary><div class="tabla" id="tabla-comparacion"></div></details></div>
+
+  <h2>¿De qué tamaño los contenedores y cuántas tarjetas?</h2>
+  <p class="suave" id="nota-barrido"></p>
+  <div class="rejilla">
+    <div class="tarjeta"><h3>Tiempo de entrega, en días</h3><div id="calor-entrega"></div></div>
+    <div class="tarjeta"><h3>Unidades dentro del taller</h3><div id="calor-wip"></div></div>
+  </div>
+
+  <h2>¿Conviene agrupar los pedidos de la misma familia?</h2>
+  <p id="nota-familia"></p>
+  <div class="rejilla">
+    <div class="tarjeta"><h3>Cambio en la entrega frente a no agrupar, en %</h3><div id="linea-cambio"></div>
+      <div class="leyenda" id="leyenda-cambio"></div></div>
+    <div class="tarjeta"><h3>Entrega promedio de cada familia, en días (el eje no empieza en cero)</h3><div id="linea-familia"></div>
+      <div class="leyenda" id="leyenda-familia"></div></div>
+  </div>
+  <details><summary>Ver tablas</summary>
+    <div class="tabla" id="tabla-familia"></div><div class="tabla" id="tabla-bases"></div></details>
+
+  <h2>Explora un escenario</h2>
+  <p><label>Escenario <select id="escenario"></select></label></p>
+  <p class="suave" id="descripcion"></p>
+  <div class="cifras" id="cifras"></div>
+  <div class="rejilla">
+    <div class="tarjeta"><h3>En qué se va el turno de cada estación</h3><div id="carga"></div>
+      <div class="leyenda" id="leyenda"></div>
+      <details><summary>Ver tabla</summary><div class="tabla" id="tabla-carga"></div></details></div>
+    <div class="tarjeta"><h3 id="titulo-plano"></h3><div id="plano"></div></div>
+  </div>
+
+  <h2>¿Se puede confiar en el modelo?</h2>
+  <p id="nota-validacion"></p>
+  <div class="tarjeta">
+    <div class="tabla" id="tabla-validacion"></div>
+    <details><summary>Parámetros estimados frente a los verdaderos</summary>
+      <div class="tabla" id="tabla-parametros"></div></details>
+  </div>
+</main>
+<div id="globo" role="status"></div>
+<script type="application/json" id="datos">{"taller": {"nombre": "Taller ficticio de soportes metálicos", "promesa": 1, "minutos_por_dia": 450, "demanda": 86.66666666666667}, "experimento": {"replicas": 40, "dias_calentamiento": 30, "dias": 120, "confianza": 0.95, "semilla": 11}, "medicion": {"dias": 60, "dias_ajuste": 40, "error_tiempos": 0.05, "piloto": 15, "prob_error_captura": 0.01, "prob_fin_faltante": 0.015, "semilla": 2027}, "estaciones": [{"nombre": "Corte", "actual": [2, 2], "propuesta": [3, 3], "estimado": {"media": 3.575657894736843, "cv": 0.18171685440450855, "preparacion": 12.120998977129476, "mtbf": 0.0, "mttr": 0.0}, "verdadero": {"media": 3.4408, "cv": 0.15, "preparacion": 12, "mtbf": 0, "mttr": 0}}, {"nombre": "Taladrado", "actual": [14, 4], "propuesta": [7, 3], "estimado": {"media": 4.044851485148515, "cv": 0.2186363524036521, "preparacion": 4.9898654692166415, "mtbf": 1046.9942498095963, "mttr": 37.90316169620701}, "verdadero": {"media": 4.048, "cv": 0.2, "preparacion": 5, "mtbf": 900, "mttr": 45}}, {"nombre": "Doblado", "actual": [4, 10], "propuesta": [11, 3], "estimado": {"media": 3.3722307692307685, "cv": 0.2124678812912906, "preparacion": 9.964157409511172, "mtbf": 0.0, "mttr": 0.0}, "verdadero": {"media": 3.3396, "cv": 0.2, "preparacion": 10, "mtbf": 0, "mttr": 0}}, {"nombre": "Ensamble", "actual": [17, 9], "propuesta": [11, 7], "estimado": {"media": 4.511053846153846, "cv": 0.3598425409627679, "preparacion": 0.0, "mtbf": 0.0, "mttr": 0.0}, "verdadero": {"media": 4.452800000000001, "cv": 0.3, "preparacion": 0, "mtbf": 0, "mttr": 0}}, {"nombre": "Empaque", "actual": [3, 6], "propuesta": [7, 7], "estimado": {"media": 2.8803541666666668, "cv": 0.20377861445177967, "preparacion": 0.0, "mtbf": 0.0, "mttr": 0.0}, "verdadero": {"media": 2.9348, "cv": 0.2, "preparacion": 0, "mtbf": 0, "mttr": 0}}], "escenarios": {"actual": {"distribucion": "actual", "lote": 15, "preparacion": 1.0, "kanban": null, "conwip": null, "mover": null, "agrupar": null}, "layout": {"distribucion": "propuesta", "lote": 15, "preparacion": 1.0, "kanban": null, "conwip": null, "mover": null, "agrupar": null}, "smed": {"distribucion": "actual", "lote": 15, "preparacion": 0.5, "kanban": null, "conwip": null, "mover": null, "agrupar": null}, "familia": {"distribucion": "actual", "lote": 15, "preparacion": 1.0, "kanban": null, "conwip": null, "mover": null, "agrupar": 4}, "lotes": {"distribucion": "actual", "lote": 5, "preparacion": 1.0, "kanban": null, "conwip": null, "mover": null, "agrupar": null}, "balance": {"distribucion": "actual", "lote": 15, "preparacion": 1.0, "kanban": null, "conwip": null, "mover": {"de": "Ensamble", "a": "Empaque", "minutos": 0.6}, "agrupar": null}, "kanban": {"distribucion": "actual", "lote": 15, "preparacion": 1.0, "kanban": 2, "conwip": null, "mover": null, "agrupar": null}, "conwip": {"distribucion": "actual", "lote": 15, "preparacion": 1.0, "kanban": null, "conwip": 6, "mover": null, "agrupar": null}, "recomendado": {"distribucion": "actual", "lote": 15, "preparacion": 0.5, "kanban": null, "conwip": null, "mover": {"de": "Ensamble", "a": "Empaque", "minutos": 0.6}, "agrupar": null}, "combinado": {"distribucion": "propuesta", "lote": 2, "preparacion": 0.5, "kanban": 2, "conwip": null, "mover": {"de": "Ensamble", "a": "Empaque", "minutos": 0.6}, "agrupar": 4}}, "comparacion": [{"id": "actual", "nombre": "Situación actual", "uso": [{"proceso": 68.42740147321358, "preparacion": 15.32375472905207, "traslado": 1.4310439814814853, "paro": 0.0, "bloqueo": 0.0}, {"proceso": 77.42140713656391, "preparacion": 6.318643009887, "traslado": 1.5645270061728307, "paro": 2.718778831633338, "bloqueo": 0.0}, {"proceso": 64.52524503248802, "preparacion": 12.603403170095934, "traslado": 1.4315416666666705, "paro": 0.0, "bloqueo": 0.0}, {"proceso": 86.30217937845036, "preparacion": 0.0, "traslado": 1.631480709876584, "paro": 0.0, "bloqueo": 0.0}, {"proceso": 55.11740122115159, "preparacion": 0.0, "traslado": 0.0, "paro": 0.0, "bloqueo": 0.0}], "entrega": {"media": 0.9706189461815837, "bajo": 0.9182712389803227, "alto": 1.0229666533828448}, "entrega_p95": {"media": 1.7499219344517905, "bajo": 1.614539627208898, "alto": 1.8853042416946828}, "piso": {"media": 0.9706189461815837, "bajo": 0.9182712389803227, "alto": 1.0229666533828448}, "tarde": {"media": 36.95249776893314, "bajo": 33.23555377449158, "alto": 40.66944176337471}, "wip": {"media": 86.03926781074907, "bajo": 80.8144777342649, "alto": 91.26405788723324}, "por_dia": {"media": 86.14791666666667, "bajo": 85.33040267312272, "alto": 86.96543066021063}, "metros": {"media": 12.729581236901758, "bajo": 12.675698194576096, "alto": 12.78346427922742}}, {"id": "layout", "nombre": "Reubicar estaciones", "uso": [{"proceso": 68.42595886146208, "preparacion": 15.322783725924547, "traslado": 0.7654066358024606, "paro": 0.0, "bloqueo": 0.0}, {"proceso": 77.42067178404477, "preparacion": 6.318648841496254, "traslado": 0.7656195987654236, "paro": 2.718778831633338, "bloqueo": 0.0}, {"proceso": 64.52875419507964, "preparacion": 12.605922314558168, "traslado": 0.765655092592584, "paro": 0.0, "bloqueo": 0.0}, {"proceso": 86.29886872906124, "preparacion": 0.0, "traslado": 0.7657793209876458, "paro": 0.0, "bloqueo": 0.0}, {"proceso": 55.11848655326005, "preparacion": 0.0, "traslado": 0.0, "paro": 0.0, "bloqueo": 0.0}], "entrega": {"media": 0.9351939794521387, "bajo": 0.8893828520258137, "alto": 0.9810051068784637, "cambio": {"media": -0.035424966729444986, "bajo": -0.04569254566842353, "alto": -0.02515738779046644, "pct": -3.6497295739802786, "significativo": true}}, "entrega_p95": {"media": 1.6747519315195398, "bajo": 1.5536315443701674, "alto": 1.7958723186689123, "cambio": {"media": -0.07517000293225104, "bajo": -0.09879358035253827, "alto": -0.05154642551196382, "pct": -4.2956203618191715, "significativo": true}}, "piso": {"media": 0.9351939794521387, "bajo": 0.8893828520258137, "alto": 0.9810051068784637, "cambio": {"media": -0.035424966729444986, "bajo": -0.04569254566842353, "alto": -0.02515738779046644, "pct": -3.6497295739802786, "significativo": true}}, "tarde": {"media": 33.92379643701008, "bajo": 30.418479353868793, "alto": 37.429113520151375, "cambio": {"media": -3.0287013319230676, "bajo": -3.690976550446799, "alto": -2.3664261133993363, "pct": -8.196201920805933, "significativo": true}}, "wip": {"media": 82.98143545384448, "bajo": 78.35649281192259, "alto": 87.60637809576637, "cambio": {"media": -3.0578323569046, "bajo": -3.996664125749027, "alto": -2.1190005880601728, "pct": -3.5539962562565863, "significativo": true}}, "por_dia": {"media": 86.134375, "bajo": 85.31867010439832, "alto": 86.95007989560169, "cambio": {"media": -0.01354166666666643, "bajo": -0.03687717937620683, "alto": 0.009793846042873975, "pct": -0.015719087809242548, "significativo": false}}, "metros": {"media": 3.339293178807016, "bajo": 3.3251305648086342, "alto": 3.3534557928053976, "cambio": {"media": -9.390288058094743, "bajo": -9.447954245656476, "alto": -9.33262187053301, "pct": -73.7674545873768, "significativo": true}}}, {"id": "smed", "nombre": "Preparar en la mitad", "uso": [{"proceso": 68.40884679925239, "preparacion": 7.661067134135472, "traslado": 1.430579475308646, "paro": 0.0, "bloqueo": 0.0}, {"proceso": 77.40554958106364, "preparacion": 3.1589410649294685, "traslado": 1.5642731481481396, "paro": 2.723719229715054, "bloqueo": 0.0}, {"proceso": 64.51174717202134, "preparacion": 6.300789882906466, "traslado": 1.431077160493831, "paro": 0.0, "bloqueo": 0.0}, {"proceso": 86.28206174591148, "preparacion": 0.0, "traslado": 1.6310648148148559, "paro": 0.0, "bloqueo": 0.0}, {"proceso": 55.10601081583191, "preparacion": 0.0, "traslado": 0.0, "paro": 0.0, "bloqueo": 0.0}], "entrega": {"media": 0.8888525825546043, "bajo": 0.8486638905143229, "alto": 0.9290412745948857, "cambio": {"media": -0.08176636362697928, "bajo": -0.10332876514469243, "alto": -0.06020396210926614, "pct": -8.424146669364767, "significativo": true}}, "entrega_p95": {"media": 1.5962313613127448, "bajo": 1.4884471165226034, "alto": 1.7040156061028862, "cambio": {"media": -0.15369057313904566, "bajo": -0.22336856094433435, "alto": -0.08401258533375697, "pct": -8.78271025199723, "significativo": true}}, "piso": {"media": 0.8888525825546043, "bajo": 0.8486638905143229, "alto": 0.9290412745948857, "cambio": {"media": -0.08176636362697928, "bajo": -0.10332876514469243, "alto": -0.06020396210926614, "pct": -8.424146669364767, "significativo": true}}, "tarde": {"media": 29.93468833616638, "bajo": 26.524477555945953, "alto": 33.34489911638681, "cambio": {"media": -7.0178094327667635, "bajo": -8.258983001380043, "alto": -5.776635864153484, "pct": -18.99143456187908, "significativo": true}}, "wip": {"media": 78.96233352385025, "bajo": 74.86195910545212, "alto": 83.06270794224838, "cambio": {"media": -7.076934286898822, "bajo": -9.035517725082524, "alto": -5.118350848715119, "pct": -8.225237693171868, "significativo": true}}, "por_dia": {"media": 86.11354166666666, "bajo": 85.29763863911622, "alto": 86.92944469421711, "cambio": {"media": -0.03437500000000036, "bajo": -0.0969137323696739, "alto": 0.028163732369673185, "pct": -0.03990229982346296, "significativo": false}}, "metros": {"media": 12.731412263673056, "bajo": 12.67793618945263, "alto": 12.78488833789348, "cambio": {"media": 0.0018310267712970507, "bajo": -0.005848152252626052, "alto": 0.009510205795220153, "pct": 0.014384029900285257, "significativo": false}}}, {"id": "familia", "nombre": "Agrupar por familia", "uso": [{"proceso": 68.40161755847096, "preparacion": 12.14850265170303, "traslado": 1.4305462962963003, "paro": 0.0, "bloqueo": 0.0}, {"proceso": 77.41963353633881, "preparacion": 5.004349042627605, "traslado": 1.5643819444444358, "paro": 2.720508628575552, "bloqueo": 0.0}, {"proceso": 64.51340631211005, "preparacion": 9.995653430881221, "traslado": 1.4310439814814853, "paro": 0.0, "bloqueo": 0.0}, {"proceso": 86.28136894800431, "preparacion": 0.0, "traslado": 1.6311404320988063, "paro": 0.0, "bloqueo": 0.0}, {"proceso": 55.10721870479563, "preparacion": 0.0, "traslado": 0.0, "paro": 0.0, "bloqueo": 0.0}], "entrega": {"media": 0.9210051253923697, "bajo": 0.8814062677701773, "alto": 0.9606039830145621, "cambio": {"media": -0.04961382078921407, "bajo": -0.0722050012884078, "alto": -0.02702264029002034, "pct": -5.111565252707555, "significativo": true}}, "entrega_p95": {"media": 1.6491068656153978, "bajo": 1.5443333041025615, "alto": 1.753880427128234, "cambio": {"media": -0.10081506883639264, "bajo": -0.17205123257366095, "alto": -0.02957890509912435, "pct": -5.761118073417123, "significativo": true}}, "piso": {"media": 0.9210051253923697, "bajo": 0.8814062677701773, "alto": 0.9606039830145621, "cambio": {"media": -0.04961382078921407, "bajo": -0.0722050012884078, "alto": -0.02702264029002034, "pct": -5.111565252707555, "significativo": true}}, "tarde": {"media": 32.22136888168504, "bajo": 28.8414365711571, "alto": 35.60130119221297, "cambio": {"media": -4.731128887248106, "bajo": -5.822479301049936, "alto": -3.6397784734462766, "pct": -12.803272235701696, "significativo": true}}, "wip": {"media": 81.72657855147206, "bajo": 77.66886028405713, "alto": 85.78429681888699, "cambio": {"media": -4.3126892592770165, "bajo": -6.357485890389628, "alto": -2.2678926281644047, "pct": -5.012466248275329, "significativo": true}}, "por_dia": {"media": 86.121875, "bajo": 85.30770712202826, "alto": 86.93604287797174, "cambio": {"media": -0.02604166666666714, "bajo": -0.08620409244095825, "alto": 0.034120759107623966, "pct": -0.030229015017775206, "significativo": false}}, "metros": {"media": 12.730340577480794, "bajo": 12.67775526826013, "alto": 12.782925886701458, "cambio": {"media": 0.0007593405790351949, "bajo": -0.006405509715357869, "alto": 0.007924190873428258, "pct": 0.005965165427704282, "significativo": false}}}, {"id": "lotes", "nombre": "Trasladar de 5 en 5", "uso": [{"proceso": 68.41773718773445, "preparacion": 15.32217888576335, "traslado": 2.7420131172840096, "paro": 0.0, "bloqueo": 0.0}, {"proceso": 77.443278813322, "preparacion": 6.319742323958462, "traslado": 2.999296296296232, "paro": 2.7209088469238365, "bloqueo": 0.0}, {"proceso": 64.54380447654748, "preparacion": 12.604022608259838, "traslado": 2.7440038580247506, "paro": 0.0, "bloqueo": 0.0}, {"proceso": 86.32422697439492, "preparacion": 0.0, "traslado": 3.127228395061695, "paro": 0.0, "bloqueo": 0.0}, {"proceso": 55.13497809811919, "preparacion": 0.0, "traslado": 0.0, "paro": 0.0, "bloqueo": 0.0}], "entrega": {"media": 0.8034433368077739, "bajo": 0.7357080840749071, "alto": 0.8711785895406408, "cambio": {"media": -0.16717560937380987, "bajo": -0.19286559137432563, "alto": -0.14148562737329412, "pct": -17.223608711892442, "significativo": true}}, "entrega_p95": {"media": 1.6667851476879303, "bajo": 1.495766160799092, "alto": 1.8378041345767686, "cambio": {"media": -0.08313678676386009, "bajo": -0.15099616393670628, "alto": -0.015277409591013882, "pct": -4.750885461065148, "significativo": true}}, "piso": {"media": 0.8034433368077739, "bajo": 0.7357080840749071, "alto": 0.8711785895406408, "cambio": {"media": -0.16717560937380987, "bajo": -0.19286559137432563, "alto": -0.14148562737329412, "pct": -17.223608711892442, "significativo": true}}, "tarde": {"media": 25.300061311114053, "bajo": 20.762073210687497, "alto": 29.83804941154061, "cambio": {"media": -11.652436457819096, "bajo": -13.610361279214994, "alto": -9.694511636423199, "pct": -31.533555676486856, "significativo": true}}, "wip": {"media": 70.7620666611487, "bajo": 64.27502969156681, "alto": 77.24910363073057, "cambio": {"media": -15.277201149600387, "bajo": -17.447550685364824, "alto": -13.10685161383595, "pct": -17.756079913655164, "significativo": true}}, "por_dia": {"media": 86.14583333333334, "bajo": 85.32791815523095, "alto": 86.96374851143574, "cambio": {"media": -0.0020833333333328597, "bajo": -0.05084483134978586, "alto": 0.04667816468312014, "pct": -0.0024183212014214227, "significativo": false}}, "metros": {"media": 24.397918829636854, "bajo": 24.384531348091624, "alto": 24.411306311182084, "cambio": {"media": 11.668337592735096, "bajo": 11.584758636877076, "alto": 11.751916548593115, "pct": 91.6631692400829, "significativo": true}}}, {"id": "balance", "nombre": "Rebalancear ensamble", "uso": [{"proceso": 68.42740147321358, "preparacion": 15.32375472905207, "traslado": 1.4310439814814853, "paro": 0.0, "bloqueo": 0.0}, {"proceso": 77.42140713656391, "preparacion": 6.318643009887, "traslado": 1.5645270061728307, "paro": 2.718778831633338, "bloqueo": 0.0}, {"proceso": 64.52524503248802, "preparacion": 12.603403170095934, "traslado": 1.4315416666666705, "paro": 0.0, "bloqueo": 0.0}, {"proceso": 74.82090700090569, "preparacion": 0.0, "traslado": 1.631556327160535, "paro": 0.0, "bloqueo": 0.0}, {"proceso": 66.60808065311365, "preparacion": 0.0, "traslado": 0.0, "paro": 0.0, "bloqueo": 0.0}], "entrega": {"media": 0.9036530143770054, "bajo": 0.8574176238546103, "alto": 0.9498884048994005, "cambio": {"media": -0.0669659318045784, "bajo": -0.0804299028871662, "alto": -0.053501960721990593, "pct": -6.8993019421290365, "significativo": true}}, "entrega_p95": {"media": 1.623133098154512, "bajo": 1.5006905052567807, "alto": 1.7455756910522433, "cambio": {"media": -0.12678883629727847, "bajo": -0.16117415494653478, "alto": -0.09240351764802215, "pct": -7.2453995690384, "significativo": true}}, "piso": {"media": 0.9036530143770054, "bajo": 0.8574176238546103, "alto": 0.9498884048994005, "cambio": {"media": -0.0669659318045784, "bajo": -0.0804299028871662, "alto": -0.053501960721990593, "pct": -6.8993019421290365, "significativo": true}}, "tarde": {"media": 30.598513107254945, "bajo": 27.100455820965067, "alto": 34.09657039354482, "cambio": {"media": -6.3539846616782025, "bajo": -7.337423039793659, "alto": -5.370546283562746, "pct": -17.195007226331942, "significativo": true}}, "wip": {"media": 80.27768037388189, "bajo": 75.634574861701, "alto": 84.92078588606279, "cambio": {"media": -5.761587436867193, "bajo": -6.9927937831519085, "alto": -4.530381090582477, "pct": -6.69646265416892, "significativo": true}}, "por_dia": {"media": 86.13541666666667, "bajo": 85.32273569685184, "alto": 86.9480976364815, "cambio": {"media": -0.012500000000000355, "bajo": -0.06209041997370808, "alto": 0.03709041997370738, "pct": -0.014509927208532246, "significativo": false}}, "metros": {"media": 12.731573425285116, "bajo": 12.677327356712155, "alto": 12.785819493858078, "cambio": {"media": 0.001992188383358773, "bajo": -0.0032849747408848066, "alto": 0.007269351507602353, "pct": 0.015650070071304638, "significativo": false}}}, {"id": "kanban", "nombre": "Solo kanban", "uso": [{"proceso": 68.46383775110583, "preparacion": 15.3308372101443, "traslado": 1.4316412037037076, "paro": 0.0, "bloqueo": 2.2801574977258903}, {"proceso": 77.42577373410575, "preparacion": 6.318012775188132, "traslado": 1.5645270061728307, "paro": 2.718778831633338, "bloqueo": 0.3300759427891426}, {"proceso": 64.53058751355567, "preparacion": 12.603380528154299, "traslado": 1.431707561728399, "paro": 0.0, "bloqueo": 2.708562197842655}, {"proceso": 86.3020938758063, "preparacion": 0.0, "traslado": 1.631442901234609, "paro": 0.0, "bloqueo": 0.0}, {"proceso": 55.1203861225127, "preparacion": 0.0, "traslado": 0.0, "paro": 0.0, "bloqueo": 0.0}], "entrega": {"media": 0.9839607385260729, "bajo": 0.9253227257824358, "alto": 1.0425987512697101, "cambio": {"media": 0.013341792344489253, "bajo": 0.002167810846918668, "alto": 0.024515773842059836, "pct": 1.374565414880462, "significativo": true}}, "entrega_p95": {"media": 1.785655831390428, "bajo": 1.632682943795326, "alto": 1.93862871898553, "cambio": {"media": 0.03573389693863735, "bajo": 0.0008853799637351528, "alto": 0.07058241391353955, "pct": 2.042028060516422, "significativo": true}}, "piso": {"media": 0.6511830221491364, "bajo": 0.6436962691570658, "alto": 0.658669775141207, "cambio": {"media": -0.31943592403244736, "bajo": -0.3867202198115077, "alto": -0.252151628253387, "pct": -32.91053871234522, "significativo": true}}, "tarde": {"media": 37.564093973625134, "bajo": 33.65821340396711, "alto": 41.46997454328316, "cambio": {"media": 0.6115962046919966, "bajo": 0.1944600364037184, "alto": 1.0287323729802749, "pct": 1.6550875897925914, "significativo": true}}, "wip": {"media": 58.43065630940564, "bajo": 57.31552130911056, "alto": 59.545791309700725, "cambio": {"media": -27.608611501343443, "bajo": -33.83288322082629, "alto": -21.384339781860593, "pct": -32.08838499424589, "significativo": true}}, "por_dia": {"media": 86.14583333333333, "bajo": 85.3261776064969, "alto": 86.96548906016976, "cambio": {"media": -0.00208333333333357, "bajo": -0.029064434093446712, "alto": 0.024897767426779575, "pct": -0.0024183212014222476, "significativo": false}}, "metros": {"media": 12.731284036250827, "bajo": 12.676997922753682, "alto": 12.785570149747972, "cambio": {"media": 0.0017027993490696058, "bajo": -0.004084306296967745, "alto": 0.0074899049951069555, "pct": 0.013376711435984743, "significativo": false}}}, {"id": "conwip", "nombre": "Solo límite de pedidos", "uso": [{"proceso": 67.63349129320522, "preparacion": 15.136797617587698, "traslado": 1.413757716049386, "paro": 0.0, "bloqueo": 0.0}, {"proceso": 76.50377719074142, "preparacion": 6.2386570749596855, "traslado": 1.5454513888888808, "paro": 2.691646354051077, "bloqueo": 0.0}, {"proceso": 63.76755156027912, "preparacion": 12.446685540762275, "traslado": 1.4137908950617315, "paro": 0.0, "bloqueo": 0.0}, {"proceso": 85.25437330096767, "preparacion": 0.0, "traslado": 1.610799382716089, "paro": 0.0, "bloqueo": 0.0}, {"proceso": 54.454591057100785, "preparacion": 0.0, "traslado": 0.0, "paro": 0.0, "bloqueo": 0.0}], "entrega": {"media": 2.553537729901327, "bajo": 2.128517301373803, "alto": 2.978558158428851, "cambio": {"media": 1.5829187837197431, "bajo": 1.012378776155873, "alto": 2.1534587912836134, "pct": 163.08344175095158, "significativo": true}}, "entrega_p95": {"media": 4.192756844553478, "bajo": 3.5630346343456702, "alto": 4.822479054761286, "cambio": {"media": 2.4428349101016877, "bajo": 1.6520231013996831, "alto": 3.2336467188036924, "pct": 139.59679354879168, "significativo": true}}, "piso": {"media": 0.6567675655930503, "bajo": 0.6534668164031184, "alto": 0.6600683147829821, "cambio": {"media": -0.3138513805885334, "bajo": -0.38692729481562455, "alto": -0.24077546636144226, "pct": -32.33517971426636, "significativo": true}}, "tarde": {"media": 80.9207641719202, "bajo": 75.26359711032251, "alto": 86.57793123351789, "cambio": {"media": 43.968266402987055, "bajo": 37.693491180259144, "alto": 50.243041625714966, "pct": 118.98591179931614, "significativo": true}}, "wip": {"media": 58.327853966123925, "bajo": 57.72012853578376, "alto": 58.93557939646409, "cambio": {"media": -27.711413844625145, "bajo": -34.77626344434019, "alto": -20.646564244910103, "pct": -32.20786804645855, "significativo": true}}, "por_dia": {"media": 85.07604166666667, "bajo": 84.49966069909917, "alto": 85.65242263423417, "cambio": {"media": -1.0718750000000004, "bajo": -1.7614109073794948, "alto": -0.3823390926205058, "pct": -1.2442262581316053, "significativo": true}}, "metros": {"media": 12.730570319084517, "bajo": 12.677890084321577, "alto": 12.783250553847457, "cambio": {"media": 0.0009890821827586382, "bajo": -0.014687545538540797, "alto": 0.016665709904058072, "pct": 0.007769950671208176, "significativo": false}}}, {"id": "recomendado", "nombre": "Preparar + ensamble", "uso": [{"proceso": 68.40884679925239, "preparacion": 7.661067134135472, "traslado": 1.430579475308646, "paro": 0.0, "bloqueo": 0.0}, {"proceso": 77.40554958106364, "preparacion": 3.1589410649294685, "traslado": 1.5642731481481396, "paro": 2.723719229715054, "bloqueo": 0.0}, {"proceso": 64.51174717202134, "preparacion": 6.300789882906466, "traslado": 1.431077160493831, "paro": 0.0, "bloqueo": 0.0}, {"proceso": 74.79042061543988, "preparacion": 0.0, "traslado": 1.630989197530905, "paro": 0.0, "bloqueo": 0.0}, {"proceso": 66.57757275258409, "preparacion": 0.0, "traslado": 0.0, "paro": 0.0, "bloqueo": 0.0}], "entrega": {"media": 0.774200986803294, "bajo": 0.749015384598299, "alto": 0.799386589008289, "cambio": {"media": -0.1964179593782898, "bajo": -0.23861087877790013, "alto": -0.15422503997867945, "pct": -20.236361566091237, "significativo": true}}, "entrega_p95": {"media": 1.3421828698236622, "bajo": 1.2705276812809656, "alto": 1.4138380583663588, "cambio": {"media": -0.40773906462812837, "bajo": -0.5147544987982547, "alto": -0.300723630458002, "pct": -23.30041452711223, "significativo": true}}, "piso": {"media": 0.774200986803294, "bajo": 0.749015384598299, "alto": 0.799386589008289, "cambio": {"media": -0.1964179593782898, "bajo": -0.23861087877790013, "alto": -0.15422503997867945, "pct": -20.236361566091237, "significativo": true}}, "tarde": {"media": 18.460685790724497, "bajo": 15.974919947579428, "alto": 20.946451633869568, "cambio": {"media": -18.49181197820865, "bajo": -21.028475039524988, "alto": -15.955148916892309, "pct": -50.04211648652114, "significativo": true}}, "wip": {"media": 69.02933895124798, "bajo": 66.32254243666435, "alto": 71.73613546583161, "cambio": {"media": -17.009928859501088, "bajo": -20.895380003058833, "alto": -13.12447771594334, "pct": -19.769960033732414, "significativo": true}}, "por_dia": {"media": 86.096875, "bajo": 85.28945716475636, "alto": 86.90429283524364, "cambio": {"media": -0.05104166666666714, "bajo": -0.16696049121360224, "alto": 0.06487715788026795, "pct": -0.059248869434838876, "significativo": false}}, "metros": {"media": 12.733689363436513, "bajo": 12.679492887639972, "alto": 12.787885839233054, "cambio": {"media": 0.004108126534754541, "bajo": -0.00334265374148043, "alto": 0.011558906810989512, "pct": 0.03227228341844821, "significativo": false}}}, {"id": "combinado", "nombre": "Todo combinado", "uso": [{"proceso": 68.43490166135089, "preparacion": 5.602443807658664, "traslado": 3.8997600308646496, "paro": 0.0, "bloqueo": 6.926915421988014}, {"proceso": 77.40498988435097, "preparacion": 2.3047397775788014, "traslado": 3.8997777777782305, "paro": 2.725916663772853, "bloqueo": 0.020572543152306094}, {"proceso": 64.50864746088493, "preparacion": 4.595825656160722, "traslado": 3.899689043210329, "paro": 0.0, "bloqueo": 0.7642546441488359}, {"proceso": 74.79325834568465, "preparacion": 0.0, "traslado": 3.899689043210329, "paro": 0.0, "bloqueo": 9.359168662268969e-05}, {"proceso": 66.57959177155409, "preparacion": 0.0, "traslado": 0.0, "paro": 0.0, "bloqueo": 0.0}], "entrega": {"media": 0.4524130760574193, "bajo": 0.42507349684936424, "alto": 0.4797526552654744, "cambio": {"media": -0.5182058701241645, "bajo": -0.5580102077463273, "alto": -0.4784015325020018, "pct": -53.3892185149267, "significativo": true}}, "entrega_p95": {"media": 1.1137236284936634, "bajo": 1.0248775295341455, "alto": 1.2025697274531812, "cambio": {"media": -0.6361983059581272, "bajo": -0.7261797466899395, "alto": -0.546216865226315, "pct": -36.35581070406054, "significativo": true}}, "piso": {"media": 0.20179292255979528, "bajo": 0.20086799927243015, "alto": 0.2027178458471604, "cambio": {"media": -0.7688260236217884, "bajo": -0.8438986878366787, "alto": -0.6937533594068982, "pct": -79.20987187055755, "significativo": true}}, "tarde": {"media": 7.354812066127456, "bajo": 5.581396532693784, "alto": 9.128227599561129, "cambio": {"media": -29.597685702805688, "bajo": -33.186694286550086, "alto": -26.00867711906129, "pct": -80.09657665872096, "significativo": true}}, "wip": {"media": 18.692738538818382, "bajo": 18.460357475601572, "alto": 18.925119602035192, "cambio": {"media": -67.34652927193069, "bajo": -74.63952527259994, "alto": -60.05353327126144, "pct": -78.274177576761, "significativo": true}}, "por_dia": {"media": 86.103125, "bajo": 85.29391815276256, "alto": 86.91233184723745, "cambio": {"media": -0.044791666666666785, "bajo": -0.17816972554819563, "alto": 0.08858639221486206, "pct": -0.05199390583057255, "significativo": false}}, "metros": {"media": 17.01389534461361, "bajo": 17.00172436982567, "alto": 17.026066319401547, "cambio": {"media": 4.284314107711855, "bajo": 4.214140618783791, "alto": 4.354487596639919, "pct": 33.65636330040508, "significativo": true}}}], "barrido": [{"lote": 1, "tarjetas": 1, "entrega": 0.6864528688930706, "entrega_p95": 1.7288708609055952, "piso": 0.15640528481726126, "tarde": 22.256657380347757, "wip": 14.905606751717718, "por_dia": 86.390625, "metros": 31.996075529431362}, {"lote": 1, "tarjetas": 2, "entrega": 0.5361052625241424, "entrega_p95": 1.372105421380877, "piso": 0.165055056958316, "tarde": 13.185857821791915, "wip": 15.62139138434741, "por_dia": 86.30381944444444, "metros": 32.00080338219146}, {"lote": 1, "tarjetas": 3, "entrega": 0.5211475074085957, "entrega_p95": 1.3373955273838403, "piso": 0.173397686219953, "tarde": 12.322583444075065, "wip": 16.337818098025636, "por_dia": 86.2951388888889, "metros": 31.99828423556309}, {"lote": 1, "tarjetas": 4, "entrega": 0.518988415359471, "entrega_p95": 1.3289197807437176, "piso": 0.18101313587110537, "tarde": 12.081845315149144, "wip": 16.993396521556054, "por_dia": 86.29166666666667, "metros": 31.998885733244688}, {"lote": 1, "tarjetas": 6, "entrega": 0.5192135186653172, "entrega_p95": 1.325568261972034, "piso": 0.19465005282242254, "tarde": 12.089867149438211, "wip": 18.17155608752265, "por_dia": 86.29861111111113, "metros": 31.99574339992263}, {"lote": 1, "tarjetas": 8, "entrega": 0.5196631046723231, "entrega_p95": 1.322403452826553, "piso": 0.20700124101725378, "tarde": 11.808510281869104, "wip": 19.239377380384337, "por_dia": 86.29861111111113, "metros": 31.995841182776644}, {"lote": 2, "tarjetas": 1, "entrega": 0.4714201863984619, "entrega_p95": 1.1565238943359548, "piso": 0.1878157388058098, "tarde": 8.417560404384176, "wip": 17.527951129289505, "por_dia": 86.2673611111111, "metros": 17.01694231995449}, {"lote": 2, "tarjetas": 2, "entrega": 0.4403285576116465, "entrega_p95": 1.0598149036534286, "piso": 0.2013210597486351, "tarde": 6.271836787912668, "wip": 18.687785606595224, "por_dia": 86.24826388888887, "metros": 17.017538034344927}, {"lote": 2, "tarjetas": 3, "entrega": 0.44012505098956495, "entrega_p95": 1.0567894508851523, "piso": 0.21187852245097383, "tarde": 6.1809703478102795, "wip": 19.596637728045426, "por_dia": 86.24305555555556, "metros": 17.01881812491067}, {"lote": 2, "tarjetas": 4, "entrega": 0.4409249429036363, "entrega_p95": 1.0542287780529815, "piso": 0.22223337253614006, "tarde": 6.218510263724878, "wip": 20.483713313381642, "por_dia": 86.24305555555554, "metros": 17.018739193659652}, {"lote": 2, "tarjetas": 6, "entrega": 0.44206272436069566, "entrega_p95": 1.0469908588498498, "piso": 0.2395150077080523, "tarde": 6.018668292734138, "wip": 21.972223300395495, "por_dia": 86.24131944444444, "metros": 17.018781572631823}, {"lote": 2, "tarjetas": 8, "entrega": 0.4427936877112142, "entrega_p95": 1.0389035685669274, "piso": 0.25352868232660825, "tarde": 5.992705479206339, "wip": 23.18124663470935, "por_dia": 86.24305555555554, "metros": 17.018275390753047}, {"lote": 5, "tarjetas": 1, "entrega": 0.48534624624375344, "entrega_p95": 1.010448807155239, "piso": 0.30471909563640776, "tarde": 5.22937891617432, "wip": 27.54842371530606, "por_dia": 86.22743055555554, "metros": 6.39936916092569}, {"lote": 5, "tarjetas": 2, "entrega": 0.48614627561320595, "entrega_p95": 1.002733290220334, "piso": 0.3251870276532563, "tarde": 5.045727114888743, "wip": 29.316451122447706, "por_dia": 86.22743055555554, "metros": 6.399382611650125}, {"lote": 5, "tarjetas": 3, "entrega": 0.4874453149513702, "entrega_p95": 0.9977415499387782, "piso": 0.3404048140143787, "tarde": 4.988208289425263, "wip": 30.63009989070632, "por_dia": 86.22569444444444, "metros": 6.399391716027769}, {"lote": 5, "tarjetas": 4, "entrega": 0.4880851244901943, "entrega_p95": 0.9862102436534811, "piso": 0.3517445172527835, "tarde": 4.84618302899622, "wip": 31.613877098894573, "por_dia": 86.22916666666667, "metros": 6.399263020236686}, {"lote": 5, "tarjetas": 6, "entrega": 0.489373276292776, "entrega_p95": 0.9829684553266343, "piso": 0.3670757161466344, "tarde": 4.768119891853416, "wip": 32.93522344967963, "por_dia": 86.2204861111111, "metros": 6.3997876553201865}, {"lote": 5, "tarjetas": 8, "entrega": 0.4900822906220885, "entrega_p95": 0.9810905642565536, "piso": 0.3762177399351884, "tarde": 4.627134917108482, "wip": 33.720203227419184, "por_dia": 86.21875, "metros": 6.399852333679007}, {"lote": 10, "tarjetas": 1, "entrega": 0.6208276510623297, "entrega_p95": 1.145059977370507, "piso": 0.4416598763707807, "tarde": 8.852631897616446, "wip": 39.773877215868765, "por_dia": 86.2048611111111, "metros": 4.219496553942902}, {"lote": 10, "tarjetas": 2, "entrega": 0.61870110708888, "entrega_p95": 1.120859004693611, "piso": 0.46952000047178327, "tarde": 8.37247849720623, "wip": 42.173504205937604, "por_dia": 86.20486111111113, "metros": 4.219055487374497}, {"lote": 10, "tarjetas": 3, "entrega": 0.6199634018212586, "entrega_p95": 1.109737444822212, "piso": 0.4878794642744813, "tarde": 8.035224493879227, "wip": 43.75998487748338, "por_dia": 86.20833333333333, "metros": 4.218851080321922}, {"lote": 10, "tarjetas": 4, "entrega": 0.6209442721159227, "entrega_p95": 1.1049829832679137, "piso": 0.4999054378705244, "tarde": 7.862462373592304, "wip": 44.79464639223418, "por_dia": 86.20486111111113, "metros": 4.218959863170558}, {"lote": 10, "tarjetas": 6, "entrega": 0.6220123825683272, "entrega_p95": 1.1061575549782658, "piso": 0.5135374133293918, "tarde": 7.959213470399582, "wip": 45.966094120005245, "por_dia": 86.20486111111113, "metros": 4.218898610041106}, {"lote": 10, "tarjetas": 8, "entrega": 0.6225748398728155, "entrega_p95": 1.1039579608251933, "piso": 0.5194137724137352, "tarde": 8.16092949028797, "wip": 46.47783572179691, "por_dia": 86.2048611111111, "metros": 4.218835852942088}, {"lote": 15, "tarjetas": 1, "entrega": 0.7521342288818714, "entrega_p95": 1.3416685334618232, "piso": 0.5555677135523948, "tarde": 16.529180760735674, "wip": 50.233893490389825, "por_dia": 86.22743055555556, "metros": 3.350231669436846}, {"lote": 15, "tarjetas": 2, "entrega": 0.7254063366944156, "entrega_p95": 1.237499492650972, "piso": 0.5819175185489761, "tarde": 13.43899817063829, "wip": 52.50256408763968, "por_dia": 86.18229166666667, "metros": 3.351254413055281}, {"lote": 15, "tarjetas": 3, "entrega": 0.726979890253613, "entrega_p95": 1.2295270697277079, "piso": 0.6016712515428138, "tarde": 13.436858021980603, "wip": 54.20387585549562, "por_dia": 86.19270833333333, "metros": 3.3508153925758415}, {"lote": 15, "tarjetas": 4, "entrega": 0.7276576843356755, "entrega_p95": 1.2242791633934316, "piso": 0.6133836372557058, "tarde": 13.51618509832779, "wip": 55.21062419532466, "por_dia": 86.18923611111113, "metros": 3.350949868696252}, {"lote": 15, "tarjetas": 6, "entrega": 0.7287877434023633, "entrega_p95": 1.2221470911359356, "piso": 0.6252985208332906, "tarde": 13.963718787495162, "wip": 56.23627068918555, "por_dia": 86.19965277777779, "metros": 3.3504556830598164}, {"lote": 15, "tarjetas": 8, "entrega": 0.7292406364358103, "entrega_p95": 1.2219135818779365, "piso": 0.6293171501645981, "tarde": 14.067493178711354, "wip": 56.584496483582825, "por_dia": 86.19791666666667, "metros": 3.350648181410404}], "barrido_base": "Todo combinado", "agrupacion": {"demandas": [{"demanda": 86.66666666666667, "filas": [{"limite": "No agrupar", "entrega": 0.9706189461815837, "cambio": {"pct": 0.0, "bajo": 0.0, "alto": 0.0, "significativo": 0.0}, "preparacion": 15.32375472905207, "familias": {"Placa base": {"entrega": 0.9681232613268703, "entrega_p95": 1.733168997052323, "tarde": 37.00001043868106}, "Soporte L": {"entrega": 0.971255331638347, "entrega_p95": 1.7536137817150421, "tarde": 36.96734776032408}, "Soporte U": {"entrega": 0.9714802186841418, "entrega_p95": 1.7420049827933226, "tarde": 36.85698660235484}}}, {"limite": "2", "entrega": 0.9420474590040587, "cambio": {"pct": -2.943635840813235, "bajo": -4.478040416304636, "alto": -1.4092312653218335, "significativo": 1.0}, "preparacion": 13.962497438988631, "familias": {"Placa base": {"entrega": 0.914090271743172, "entrega_p95": 1.5939298978109462, "tarde": 31.93134339346515}, "Soporte L": {"entrega": 0.9651387214637562, "entrega_p95": 1.792742393495581, "tarde": 36.12068524301087}, "Soporte U": {"entrega": 0.9249080410246675, "entrega_p95": 1.6391474141167932, "tarde": 32.49891992518657}}}, {"limite": "3", "entrega": 0.9255698269826749, "cambio": {"pct": -4.641277545233605, "bajo": -6.719690314905429, "alto": -2.5628647755617817, "significativo": 1.0}, "preparacion": 12.701951486884465, "familias": {"Placa base": {"entrega": 0.9159974449791768, "entrega_p95": 1.615012675187555, "tarde": 32.04379900109874}, "Soporte L": {"entrega": 0.9330707871159039, "entrega_p95": 1.6919407835454074, "tarde": 33.346902569482396}, "Soporte U": {"entrega": 0.9204107572654797, "entrega_p95": 1.6278547617732197, "tarde": 31.870538390519112}}}, {"limite": "4", "entrega": 0.9210051253923697, "cambio": {"pct": -5.111565252707555, "bajo": -7.3152789385016845, "alto": -2.907851566913424, "significativo": 1.0}, "preparacion": 12.14850265170303, "familias": {"Placa base": {"entrega": 0.9201715541279114, "entrega_p95": 1.6244077244989632, "tarde": 33.01594784728559}, "Soporte L": {"entrega": 0.9208818545354296, "entrega_p95": 1.6672493116130873, "tarde": 31.90469935386335}, "Soporte U": {"entrega": 0.9218214426652203, "entrega_p95": 1.6333080087690128, "tarde": 32.08622820961392}}}, {"limite": "6", "entrega": 0.9188594607833445, "cambio": {"pct": -5.332626732855479, "bajo": -7.55409228835832, "alto": -3.1111611773526384, "significativo": 1.0}, "preparacion": 11.799874172268165, "familias": {"Placa base": {"entrega": 0.9288502650425764, "entrega_p95": 1.670414753383632, "tarde": 33.173560850418326}, "Soporte L": {"entrega": 0.9104313084607835, "entrega_p95": 1.630056093335219, "tarde": 30.693893459684936}, "Soporte U": {"entrega": 0.9252205233881486, "entrega_p95": 1.6375707295948103, "tarde": 32.485351744755256}}}, {"limite": "10", "entrega": 0.9181092105639598, "cambio": {"pct": -5.409922794542311, "bajo": -7.634716262979928, "alto": -3.185129326104693, "significativo": 1.0}, "preparacion": 11.662329197731285, "familias": {"Placa base": {"entrega": 0.9358540388340625, "entrega_p95": 1.699773472622399, "tarde": 33.283287166381875}, "Soporte L": {"entrega": 0.9033597718996285, "entrega_p95": 1.607301046944464, "tarde": 29.912450092126413}, "Soporte U": {"entrega": 0.9291245930171013, "entrega_p95": 1.649155456524538, "tarde": 32.78900839517614}}}, {"limite": "Sin límite", "entrega": 0.9178716410000354, "cambio": {"pct": -5.434398884243548, "bajo": -7.6555143777287284, "alto": -3.2132833907583676, "significativo": 1.0}, "preparacion": 11.648720377443018, "familias": {"Placa base": {"entrega": 0.937693498127711, "entrega_p95": 1.702988291725952, "tarde": 33.25415032203735}, "Soporte L": {"entrega": 0.9008005585421761, "entrega_p95": 1.5911702387511855, "tarde": 29.77671428518615}, "Soporte U": {"entrega": 0.9311765461229939, "entrega_p95": 1.6624571863284572, "tarde": 32.8025551113769}}}]}, {"demanda": 93.60000000000001, "filas": [{"limite": "No agrupar", "entrega": 1.6165828377143705, "cambio": {"pct": 0.0, "bajo": 0.0, "alto": 0.0, "significativo": 0.0}, "preparacion": 16.561638546406453, "familias": {"Placa base": {"entrega": 1.6194046212549942, "entrega_p95": 2.8561864757791207, "tarde": 69.1401077417215}, "Soporte L": {"entrega": 1.6139906341398906, "entrega_p95": 2.8833680338244827, "tarde": 69.02472302605709}, "Soporte U": {"entrega": 1.6184022021136564, "entrega_p95": 2.890941144910318, "tarde": 69.37135580744739}}}, {"limite": "2", "entrega": 1.5167521184973307, "cambio": {"pct": -6.175416247656517, "bajo": -9.055667063746872, "alto": -3.2951654315661614, "significativo": 1.0}, "preparacion": 14.622878588540654, "familias": {"Placa base": {"entrega": 1.4578059892025652, "entrega_p95": 2.576292144241697, "tarde": 63.35706478409171}, "Soporte L": {"entrega": 1.5731855999577924, "entrega_p95": 2.930461019530001, "tarde": 66.87807399517665}, "Soporte U": {"entrega": 1.4676674642811627, "entrega_p95": 2.62445534578531, "tarde": 64.31847623533363}}}, {"limite": "3", "entrega": 1.4668067200423345, "cambio": {"pct": -9.264982540814252, "bajo": -13.305019016888334, "alto": -5.224946064740171, "significativo": 1.0}, "preparacion": 12.756737254395698, "familias": {"Placa base": {"entrega": 1.4493044198393918, "entrega_p95": 2.5903215382223927, "tarde": 63.475427595590325}, "Soporte L": {"entrega": 1.486402102371479, "entrega_p95": 2.7061533150418113, "tarde": 64.36519532519947}, "Soporte U": {"entrega": 1.4473018718508328, "entrega_p95": 2.622947481184419, "tarde": 63.478415103630006}}}, {"limite": "4", "entrega": 1.4575323741934347, "cambio": {"pct": -9.838683166141479, "bajo": -14.071575099556572, "alto": -5.605791232726387, "significativo": 1.0}, "preparacion": 11.992915513166375, "familias": {"Placa base": {"entrega": 1.4565763986310043, "entrega_p95": 2.599253936240271, "tarde": 63.919876695569926}, "Soporte L": {"entrega": 1.4613521693162481, "entrega_p95": 2.662420955476175, "tarde": 63.12267872122159}, "Soporte U": {"entrega": 1.4515922728644086, "entrega_p95": 2.638582002126782, "tarde": 63.17301844802078}}}, {"limite": "6", "entrega": 1.4511258031830674, "cambio": {"pct": -10.234986458549631, "bajo": -14.53133380009731, "alto": -5.938639117001954, "significativo": 1.0}, "preparacion": 11.471948821316804, "familias": {"Placa base": {"entrega": 1.4688070984935577, "entrega_p95": 2.6434141002929907, "tarde": 64.4207491721996}, "Soporte L": {"entrega": 1.439342696402294, "entrega_p95": 2.616619813362952, "tarde": 61.840393687048774}, "Soporte U": {"entrega": 1.456711511229858, "entrega_p95": 2.6344082868137093, "tarde": 63.60705068017303}}}, {"limite": "10", "entrega": 1.4490627801958498, "cambio": {"pct": -10.362602745144294, "bajo": -14.66289729424669, "alto": -6.062308196041895, "significativo": 1.0}, "preparacion": 11.261900480358799, "familias": {"Placa base": {"entrega": 1.4778215832110135, "entrega_p95": 2.6723624702543956, "tarde": 64.3457732107765}, "Soporte L": {"entrega": 1.42595215238537, "entrega_p95": 2.591156434495937, "tarde": 61.238498686816776}, "Soporte U": {"entrega": 1.4651302879803163, "entrega_p95": 2.6676670197883845, "tarde": 63.692883495937544}}}, {"limite": "Sin límite", "entrega": 1.4485908254625373, "cambio": {"pct": -10.391797335257593, "bajo": -14.687221771291226, "alto": -6.09637289922396, "significativo": 1.0}, "preparacion": 11.232546093270518, "familias": {"Placa base": {"entrega": 1.4840448846346788, "entrega_p95": 2.6916978963228324, "tarde": 64.39070096802304}, "Soporte L": {"entrega": 1.4191804811333308, "entrega_p95": 2.57503500951619, "tarde": 61.17902165792913}, "Soporte U": {"entrega": 1.4700931476574197, "entrega_p95": 2.6782753988877332, "tarde": 63.75440860326794}}}]}], "bases": [{"nombre": "Preparar en la mitad", "sin": 0.8888525825546043, "con": 0.8812664956766778, "cambio": {"pct": -0.8534696334148016, "bajo": -1.0637137608992278, "alto": -0.6432255059303754, "significativo": 1.0}}, {"nombre": "Todo combinado", "sin": 0.49817488878992544, "con": 0.4524130760574193, "cambio": {"pct": -9.185893099441907, "bajo": -11.540989627679595, "alto": -6.83079657120422, "significativo": 1.0}}], "referencia": 4}, "validacion": {"entrega": {"medido": 0.9508402783069237, "modelo": 1.0006729748690317, "bajo": 0.9122971393762713, "alto": 1.1118251341681957, "error_pct": 5.24091140215901}, "por_dia": {"medido": 91.0, "modelo": 91.66666666666667, "bajo": 89.75, "alto": 93.64375, "error_pct": 0.73260073260073}}, "robustez": {"veces": 24, "dentro_10": 16, "dentro_intervalo": 20, "error_mediano": 6.65526191570765, "peor": 48.539708426040875}, "manual": {"takt": 5.192307692307692, "trabajo": 18.38414816193664, "operadores": 3.5406507571137236, "balance": 70.81301514227447, "estaciones": [{"estacion": "Corte", "ciclo": 3.575657894736843, "efectivo": 4.4457530624483095, "uso": 85.62191083233782}, {"estacion": "Taladrado", "ciclo": 4.044851485148515, "efectivo": 4.600278014022027, "uso": 88.59794693672055}, {"estacion": "Doblado", "ciclo": 3.3722307692307685, "efectivo": 4.100766533642822, "uso": 78.97772583312101}, {"estacion": "Ensamble", "ciclo": 4.511053846153846, "efectivo": 4.59601858974359, "uso": 88.51591358024693}, {"estacion": "Empaque", "ciclo": 2.8803541666666668, "efectivo": 2.8803541666666668, "uso": 55.473487654321}], "cuello": "Taladrado", "capacidad": 97.82017491733387, "espera_kingman": 106.50135150481648}, "sql": {"resumen": [{"pedidos": 534, "unidades": 5135, "entrega_dias": 0.8883947146163826, "tarde_pct": 35.767790262172284}], "espera_por_estacion": [{"estacion": "Corte", "minutos": 77.39109106059794, "acumulado_pct": 41.08031194657782}, {"estacion": "Taladrado", "minutos": 71.57850734283207, "acumulado_pct": 79.07522027538714}, {"estacion": "Ensamble", "minutos": 30.33126469031067, "acumulado_pct": 95.17549484363866}, {"estacion": "Doblado", "minutos": 7.24274576887378, "acumulado_pct": 99.02004919036727}, {"estacion": "Empaque", "minutos": 1.8461267392958685, "acumulado_pct": 100.0}], "carga_por_familia": [{"familia": "Soporte L", "pedidos": 257, "unidades": 2460, "entrega_dias": 0.8850918576079393}, {"familia": "Soporte U", "pedidos": 158, "unidades": 1595, "entrega_dias": 0.9119156869449773}, {"familia": "Placa base", "pedidos": 119, "unidades": 1080, "entrega_dias": 0.8642982492655595}], "preparaciones": [{"estacion": "Corte", "cambios": 335, "minutos_por_cambio": 12.126393954950213}, {"estacion": "Doblado", "cambios": 333, "minutos_por_cambio": 9.879724499045496}, {"estacion": "Taladrado", "cambios": 333, "minutos_por_cambio": 5.010991513943088}], "calidad_de_datos": [{"operaciones": 2687, "sin_hora_de_fin": 43}], "retrasos_por_dia": [{"dia": 43.0, "pedidos": 12, "unidades": 125, "tarde": 12}, {"dia": 46.0, "pedidos": 13, "unidades": 110, "tarde": 12}, {"dia": 47.0, "pedidos": 12, "unidades": 120, "tarde": 12}, {"dia": 23.0, "pedidos": 10, "unidades": 100, "tarde": 10}, {"dia": 26.0, "pedidos": 12, "unidades": 125, "tarde": 10}, {"dia": 39.0, "pedidos": 10, "unidades": 110, "tarde": 10}, {"dia": 21.0, "pedidos": 10, "unidades": 95, "tarde": 9}, {"dia": 34.0, "pedidos": 13, "unidades": 150, "tarde": 9}, {"dia": 20.0, "pedidos": 10, "unidades": 95, "tarde": 8}, {"dia": 24.0, "pedidos": 9, "unidades": 105, "tarde": 8}], "entrega_por_tamano": [{"tamano": 5, "pedidos": 182, "entrega_dias": 0.8155770129261056, "tarde_pct": 30.76923076923077}, {"tamano": 10, "pedidos": 211, "entrega_dias": 0.8852859112600812, "tarde_pct": 33.649289099526065}, {"tamano": 15, "pedidos": 141, "entrega_dias": 0.9870385388419859, "tarde_pct": 45.39007092198582}], "ritmo_por_hora": [{"hora": 1.0, "operaciones": 336, "ritmo": 98.79719056799576, "error_estandar": 0.3773861483305098}, {"hora": 2.0, "operaciones": 355, "ritmo": 98.80094126023512, "error_estandar": 0.41036087081269845}, {"hora": 3.0, "operaciones": 361, "ritmo": 98.77888762053125, "error_estandar": 0.384144204782396}, {"hora": 4.0, "operaciones": 352, "ritmo": 99.01717414423446, "error_estandar": 0.42006448321792494}, {"hora": 5.0, "operaciones": 352, "ritmo": 99.00817042536697, "error_estandar": 0.3968212417180096}, {"hora": 6.0, "operaciones": 362, "ritmo": 98.90575771013421, "error_estandar": 0.41497454095833325}, {"hora": 7.0, "operaciones": 331, "ritmo": 104.75767059777839, "error_estandar": 0.4238438182444114}, {"hora": 8.0, "operaciones": 177, "ritmo": 104.44653583799575, "error_estandar": 0.5541715346204256}]}, "aic": {"lognormal": 1028.1860625019983, "gamma": 1035.0877059116822, "normal": 1072.8993468700755}, "atipicos": 8, "registro": {"pedidos": 541, "operaciones": 2687, "paros": 18, "cronometradas": {"Corte": 39, "Taladrado": 103, "Doblado": 66, "Ensamble": 133, "Empaque": 49}}}</script>
+<script>
+"use strict";
+const D = JSON.parse(document.getElementById("datos").textContent);
+const $ = id => document.getElementById(id);
+const num = (x, d = 2) => x.toLocaleString("es", {minimumFractionDigits: d, maximumFractionDigits: d});
+const signo = (x, d = 0) => (x > 0 ? "+" : x < 0 ? "−" : "") + num(Math.abs(x), d);
+const base = D.comparacion[0];
+
+/* ---- utilidades ---- */
+function svg(padre, ancho, alto, titulo) {
+  const s = nodo("svg", {viewBox: `0 0 ${ancho} ${alto}`, role: "group", "aria-label": titulo});
+  $(padre).replaceChildren(s);
+  return s;
+}
+function nodo(tipo, attrs = {}, texto) {
+  const n = document.createElementNS("http://www.w3.org/2000/svg", tipo);
+  for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
+  if (texto !== undefined) n.textContent = texto;
+  return n;
+}
+const globo = $("globo");
+function conGlobo(g, titulo, lineas) {
+  g.setAttribute("class", "marca");
+  g.setAttribute("tabindex", "0");
+  g.setAttribute("role", "img");
+  g.setAttribute("aria-label", [titulo, ...lineas].join(". "));
+  const mostrar = (x, y) => {
+    const b = document.createElement("b"); b.textContent = titulo;
+    globo.replaceChildren(b, ...lineas.map(l => {
+      const s = document.createElement("span"); s.textContent = l; return s; }));
+    const r = globo.getBoundingClientRect();
+    globo.style.left = Math.max(8, Math.min(x + 14, innerWidth - r.width - 8)) + "px";
+    globo.style.top = (y + 18 + r.height > innerHeight ? y - r.height - 12 : y + 18) + "px";
+    globo.style.visibility = "visible";
+  };
+  const ocultar = () => globo.style.visibility = "hidden";
+  g.addEventListener("pointermove", e => mostrar(e.clientX, e.clientY));
+  g.addEventListener("pointerleave", ocultar);
+  g.addEventListener("focus", () => { const r = g.getBoundingClientRect(); mostrar(r.x + r.width / 2, r.y + r.height / 2); });
+  g.addEventListener("blur", ocultar);
+}
+function tabla(padre, cabeza, filas) {
+  const t = document.createElement("table");
+  const fila = (celdas, tipo) => {
+    const tr = document.createElement("tr");
+    celdas.forEach(c => { const x = document.createElement(tipo); x.textContent = c; tr.append(x); });
+    return tr;
+  };
+  const h = document.createElement("thead"), b = document.createElement("tbody");
+  h.append(fila(cabeza, "th")); filas.forEach(f => b.append(fila(f, "td")));
+  t.append(h, b); $(padre).replaceChildren(t);
+}
+function pasos(max) {
+  const bruto = max / 4, p = 10 ** Math.floor(Math.log10(bruto));
+  const paso = [1, 2, 2.5, 5, 10].map(k => k * p).find(k => k >= bruto);
+  const v = []; for (let x = 0; x <= max + paso * .001; x += paso) v.push(x);
+  if (v.at(-1) < max) v.push(v.at(-1) + paso);
+  return v;
+}
+
+/* ---- textos ---- */
+$("intro").textContent = `${D.taller.nombre}: línea de ${D.estaciones.length} estaciones, unas ` +
+  `${num(D.taller.demanda, 0)} unidades por día y entrega prometida en ${num(D.taller.promesa, 0)} ` +
+  `${D.taller.promesa === 1 ? "día" : "días"}. El taller no existe: todos los datos son simulados.`;
+{
+  const solos = D.comparacion.slice(1).filter(f => f.entrega.cambio.significativo &&
+    ["distribucion", "lote", "preparacion", "kanban", "conwip", "mover", "agrupar"].filter(k =>
+      JSON.stringify(D.escenarios[f.id][k]) !== JSON.stringify(D.escenarios[base.id][k])).length === 1);
+  const mejor = [...solos].sort((a, b) => a.entrega.media - b.entrega.media)[0];
+  const total = [...D.comparacion].sort((a, b) => a.entrega.media - b.entrega.media)[0];
+  const partes = [`Hoy un pedido tarda ${num(base.entrega.media)} días y ${num(base.tarde.media, 0)} % llega tarde.`];
+  if (mejor && mejor.entrega.cambio.media < 0) partes.push(
+    `El cambio individual que más ayuda es «${mejor.nombre}» (${signo(mejor.entrega.cambio.pct)} %).`);
+  if (total !== base && total !== mejor) partes.push(
+    `«${total.nombre}» baja la entrega a ${num(total.entrega.media)} días y los retrasos a ${num(total.tarde.media, 0)} %.`);
+  $("hallazgo").textContent = partes.join(" ");
+}
+$("nota-comparacion").textContent = `Cada punto es el promedio de ${D.experimento.replicas} simulaciones de ` +
+  `${D.experimento.dias} días; la línea horizontal es su intervalo de confianza de ${num(D.experimento.confianza * 100, 0)} %. ` +
+  `La línea punteada marca la situación actual.`;
+$("nota-barrido").textContent = `Parte de «${D.barrido_base}» y cambia solo dos valores: cuántas unidades viajan juntas ` +
+  `y cuántos contenedores pueden esperar ante cada estación. Cuanto más resalta la celda, peor el resultado.`;
+
+/* ---- comparación ---- */
+function dibujarComparacion() {
+  const paneles = [["entrega", "Entrega, en días", 2], ["tarde", "Pedidos tarde, en %", 0], ["wip", "Unidades en el taller", 0]];
+  const angosto = $("comparacion").clientWidth < 640;
+  const nombre = angosto ? 0 : 190, fila = angosto ? 44 : 32, arriba = 28, sep = 48;
+  const ancho = angosto ? 340 : 1000, cols = angosto ? 1 : 3;
+  const w = (ancho - nombre - sep * cols) / cols, altoPanel = D.comparacion.length * fila;
+  const s = svg("comparacion", ancho, (altoPanel + arriba + 40) * (angosto ? 3 : 1), "Comparación de escenarios");
+  paneles.forEach(([k, titulo, dec], j) => {
+    const x0 = angosto ? 8 : nombre + j * (w + sep), y0 = angosto ? j * (altoPanel + arriba + 40) : 0;
+    const marcas = pasos(Math.max(...D.comparacion.map(f => f[k].alto)));
+    const x = v => x0 + v / marcas.at(-1) * w;
+    s.append(nodo("text", {x: x0, y: y0 + 12, class: "fuerte", "font-weight": 600}, titulo));
+    marcas.forEach(v => {
+      s.append(nodo("line", {x1: x(v), x2: x(v), y1: y0 + arriba, y2: y0 + arriba + altoPanel, stroke: "var(--reja)"}));
+      s.append(nodo("text", {x: x(v), y: y0 + arriba + altoPanel + 18, "text-anchor": "middle"},
+        num(v, marcas[1] % 1 ? (marcas[1] * 10 % 1 ? 2 : 1) : 0)));
+    });
+    s.append(nodo("line", {x1: x(base[k].media), x2: x(base[k].media), y1: y0 + arriba, y2: y0 + arriba + altoPanel,
+      stroke: "var(--tinta2)", "stroke-width": 1.5, "stroke-dasharray": "6 4"}));
+    D.comparacion.forEach((f, i) => {
+      const y = y0 + arriba + i * fila + (angosto ? 30 : fila / 2), v = f[k], c = v.cambio;
+      if (angosto) s.append(nodo("text", {x: x0, y: y - 12, class: "fuerte", style: "paint-order:stroke;stroke:var(--sup);stroke-width:4px"}, f.nombre));
+      else if (j === 0) s.append(nodo("text", {x: 0, y: y + 4, class: "fuerte"}, f.nombre));
+      const g = nodo("g");
+      g.append(nodo("rect", {class: "foco", x: x0 - 6, y: y - 12, width: w + 12, height: 24, fill: "transparent", rx: 4}));
+      g.append(nodo("line", {x1: x(v.bajo), x2: x(v.alto), y1: y, y2: y, stroke: "var(--s1)", "stroke-width": 2, "stroke-linecap": "round"}));
+      g.append(nodo("circle", {class: "pinta", cx: x(v.media), cy: y, r: 5, fill: "var(--s1)", stroke: "var(--sup)", "stroke-width": 2}));
+      conGlobo(g, `${num(v.media, dec)} · ${f.nombre}`, [
+        `Intervalo: ${num(v.bajo, dec)} a ${num(v.alto, dec)}`,
+        c ? `Cambio: ${signo(c.media, dec)}${c.pct === null ? "" : ` (${signo(c.pct)} %)`}` : `Referencia de las demás`,
+        ...(c && !c.significativo ? ["La diferencia no es concluyente"] : [])]);
+      s.append(g);
+    });
+  });
+}
+tabla("tabla-comparacion", ["Escenario", "Entrega (días)", "Cambio", "Percentil 95 (días)", "Tarde", "En taller (u)", "Dentro del taller (días)", "Unidades/día", "Metros/unidad"],
+  D.comparacion.map(f => [f.nombre, num(f.entrega.media),
+    f.entrega.cambio ? `${signo(f.entrega.cambio.pct)} %${f.entrega.cambio.significativo ? "" : " (no concluyente)"}` : "—",
+    num(f.entrega_p95.media), num(f.tarde.media, 0) + " %", num(f.wip.media, 0), num(f.piso.media), num(f.por_dia.media, 1), num(f.metros.media, 1)]));
+
+/* ---- mapas de calor ---- */
+const AZUL = ["#cce3fd", "#b6d5f8", "#9dc8f7", "#84b9f3", "#6aabf1", "#519ced", "#338ced", "#257de0", "#2370cd", "#1b64be", "#1757ac", "#0f4a96", "#0e3d7e"];
+const oscuro = matchMedia("(prefers-color-scheme: dark)");
+function luz(hex) {
+  const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255).map(c => c <= .04045 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4);
+  return .2126 * r + .7152 * g + .0722 * b;
+}
+function calor(id, k, dec, unidad) {
+  const lotes = [...new Set(D.barrido.map(b => b.lote))], tarj = [...new Set(D.barrido.map(b => b.tarjetas))];
+  const izq = 44, cw = (440 - izq) / tarj.length, ch = 40, rampa = oscuro.matches ? [...AZUL].reverse() : AZUL;
+  const s = svg(id, 440, lotes.length * ch + 46, "Mapa de calor");
+  const v = D.barrido.map(b => b[k]), min = Math.min(...v), max = Math.max(...v);
+  lotes.forEach((l, i) => s.append(nodo("text", {x: izq - 10, y: i * ch + ch / 2 + 4, "text-anchor": "end"}, l)));
+  tarj.forEach((t, j) => s.append(nodo("text", {x: izq + j * cw + cw / 2, y: lotes.length * ch + 18, "text-anchor": "middle"}, t)));
+  s.append(nodo("text", {x: izq + (440 - izq) / 2, y: lotes.length * ch + 40, "text-anchor": "middle"}, "Tarjetas por estación"));
+  s.append(nodo("text", {transform: `translate(8 ${lotes.length * ch / 2}) rotate(-90)`, "text-anchor": "middle"}, "Unidades por contenedor"));
+  D.barrido.forEach(b => {
+    const i = lotes.indexOf(b.lote), j = tarj.indexOf(b.tarjetas);
+    const color = rampa[Math.round((b[k] - min) / (max - min || 1) * (rampa.length - 1))];
+    const g = nodo("g");
+    g.append(nodo("rect", {class: "pinta foco", x: izq + j * cw + 1, y: i * ch + 1, width: cw - 2, height: ch - 2, rx: 3, fill: color}));
+    g.append(nodo("text", {x: izq + j * cw + cw / 2, y: i * ch + ch / 2 + 4, "text-anchor": "middle",
+      style: `fill:${luz(color) > .3 ? "#0b0b0b" : "#ffffff"}`}, num(b[k], dec)));
+    conGlobo(g, `${num(b[k], dec)} ${unidad}`, [`${b.tarjetas} ${b.tarjetas === 1 ? "tarjeta" : "tarjetas"} de ${b.lote} u`,
+      `Entrega ${num(b.entrega)} días · tarde ${num(b.tarde, 0)} %`, `En el taller ${num(b.wip, 0)} u · ${num(b.metros, 1)} m por unidad`]);
+    s.append(g);
+  });
+}
+function dibujarCalor() { calor("calor-entrega", "entrega", 2, "días"); calor("calor-wip", "wip", 0, "unidades"); }
+
+/* ---- agrupar por familia ---- */
+function lineas(id, etiquetas, series, dec, sufijo, cero) {
+  const s = svg(id, 440, 262, "Efecto del límite de agrupación"), izq = 40, der = 14, arr = 8, alto = 190;
+  const v = series.flatMap(q => [...q.valores, ...(q.bajo || []), ...(q.alto || [])]).concat(cero ? [0] : []);
+  let lo = Math.min(...v), hi = Math.max(...v);
+  const bruto = (hi - lo || 1) / 4, pot = 10 ** Math.floor(Math.log10(bruto));
+  const paso = [1, 2, 2.5, 5, 10].map(k => k * pot).find(k => k >= bruto);
+  lo = Math.floor(lo / paso + 1e-9) * paso; hi = Math.ceil(hi / paso - 1e-9) * paso;
+  const x = j => izq + 16 + j * (440 - izq - der - 32) / (etiquetas.length - 1), y = u => arr + (hi - u) / (hi - lo) * alto;
+  const decEje = paso >= 1 ? 0 : Math.ceil(-Math.log10(paso) - 1e-9) + (/25/.test(String(paso)) ? 1 : 0);
+  for (let u = lo; u <= hi + paso * .01; u += paso) {
+    const esCero = cero && Math.abs(u) < paso * .01;
+    s.append(nodo("line", {x1: izq, x2: 440 - der, y1: y(u), y2: y(u), stroke: esCero ? "var(--eje)" : "var(--reja)"}));
+    s.append(nodo("text", {x: izq - 8, y: y(u) + 4, "text-anchor": "end"}, cero ? signo(esCero ? 0 : u, decEje) : num(u, decEje)));
+  }
+  etiquetas.forEach((e, j) => s.append(nodo("text", {x: x(j), y: arr + alto + 20, "text-anchor": "middle", style: "font-size:11px"}, e)));
+  s.append(nodo("text", {x: (izq + 440 - der) / 2, y: arr + alto + 46, "text-anchor": "middle"}, "Máximo de pedidos seguidos de una familia"));
+  series.forEach(q => {
+    if (q.bajo) s.append(nodo("path", {fill: `var(${q.color})`, opacity: .1,
+      d: "M" + q.alto.map((u, j) => `${x(j)} ${y(u)}`).join("L") + "L" + q.bajo.map((u, j) => `${x(j)} ${y(u)}`).reverse().join("L") + "Z"}));
+    s.append(nodo("path", {fill: "none", stroke: `var(${q.color})`, "stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round",
+      d: "M" + q.valores.map((u, j) => `${x(j)} ${y(u)}`).join("L")}));
+    q.valores.forEach((u, j) => s.append(nodo("circle", {cx: x(j), cy: y(u), r: 4, fill: `var(${q.color})`, stroke: "var(--sup)", "stroke-width": 2})));
+  });
+  const ancho = x(1) - x(0);
+  etiquetas.forEach((e, j) => {
+    const g = nodo("g");
+    g.append(nodo("rect", {class: "foco", x: x(j) - ancho / 2, y: arr, width: ancho, height: alto + 26, fill: "transparent"}));
+    g.append(nodo("line", {class: "guia", x1: x(j), x2: x(j), y1: arr, y2: arr + alto, stroke: "var(--tinta2)"}));
+    conGlobo(g, /^\d/.test(e) ? `Hasta ${e} seguidos` : e, series.map(q => `${cero ? signo(q.valores[j], dec) : num(q.valores[j], dec)}${sufijo} · ${q.nombre}`));
+    s.append(g);
+  });
+}
+function leyenda(id, series) {
+  $(id).replaceChildren(...series.map(q => { const a = document.createElement("span"), i = document.createElement("i");
+    i.style.cssText = `background:var(${q.color});height:3px;width:16px;vertical-align:middle`; a.append(i, q.nombre); return a; }));
+}
+{
+  const A = D.agrupacion, hoy = A.demandas[0].filas, nombres = Object.keys(hoy[0].familias), et = hoy.map(f => f.limite);
+  const ref = hoy.find(f => f.limite === String(A.referencia)) || hoy.at(-1), alta = A.demandas[1].filas.find(f => f.limite === ref.limite);
+  const sD = A.demandas.map((d, k) => ({nombre: `${num(d.demanda, 0)} unidades por día${k ? "" : " (hoy)"}`, color: ["--s1", "--s2"][k],
+    valores: d.filas.map(f => f.cambio.pct), bajo: d.filas.map(f => f.cambio.bajo), alto: d.filas.map(f => f.cambio.alto)}));
+  const sF = nombres.map((n, k) => ({nombre: n, color: ["--s1", "--s2", "--s3", "--s4", "--s5"][k], valores: hoy.map(f => f.familias[n].entrega)}));
+  lineas("linea-cambio", et, sD, 1, " %", true); leyenda("leyenda-cambio", sD);
+  lineas("linea-familia", et, sF, 2, " días", false); leyenda("leyenda-familia", sF);
+  $("nota-familia").textContent = `La primera estación sigue con la misma familia hasta un máximo de pedidos mientras otras esperan. ` +
+    `Con un máximo de ${ref.limite}, su preparación baja de ${num(hoy[0].preparacion, 1)} % a ${num(ref.preparacion, 1)} % del turno y la entrega cambia ` +
+    `${signo(ref.cambio.pct, 1)} %; con más demanda, ${signo(alta.cambio.pct, 1)} %. ` +
+    A.bases.map(b => `Sobre «${b.nombre}» el efecto adicional es ${signo(b.cambio.pct, 1)} %${b.cambio.significativo ? "" : ", no concluyente"}.`).join(" ");
+  tabla("tabla-familia", ["Máximo seguidos", "Entrega (días)", "Cambio", "Intervalo", "Preparación", ...nombres.map(n => `${n} (días)`), ...nombres.map(n => `${n}, percentil 95`)],
+    hoy.map((f, k) => [f.limite, num(f.entrega), k ? signo(f.cambio.pct, 1) + " %" : "—", k ? `${signo(f.cambio.bajo, 1)} a ${signo(f.cambio.alto, 1)} %` : "—",
+      num(f.preparacion, 1) + " %", ...nombres.map(n => num(f.familias[n].entrega)), ...nombres.map(n => num(f.familias[n].entrega_p95))]));
+  tabla("tabla-bases", [`Agrupar hasta ${A.referencia} sobre…`, "Sin agrupar (días)", "Agrupando (días)", "Cambio"],
+    A.bases.map(b => [b.nombre, num(b.sin), num(b.con), signo(b.cambio.pct, 1) + " %"]));
+}
+
+/* ---- explorador ---- */
+const CAT = [["proceso", "Trabajo", "--s1"], ["preparacion", "Preparación", "--s2"], ["traslado", "Traslado", "--s3"],
+             ["paro", "Máquina parada", "--s4"], ["bloqueo", "Bloqueada por kanban", "--s5"]];
+const sel = $("escenario");
+D.comparacion.forEach(f => { const o = document.createElement("option"); o.value = f.id; o.textContent = f.nombre; sel.append(o); });
+sel.value = D.comparacion.at(-1).id;
+CAT.forEach(([, n, c]) => { const x = document.createElement("span"), i = document.createElement("i");
+  i.style.background = `var(${c})`; x.append(i, n); $("leyenda").append(x); });
+
+function describir(e) {
+  const p = [`Estaciones en su ubicación ${e.distribucion}`];
+  p.push(e.lote >= 15 ? "el pedido viaja completo" : `contenedores de ${e.lote}`);
+  if (e.preparacion !== 1) p.push(`preparación al ${num(e.preparacion * 100, 0)} % del tiempo actual`);
+  if (e.kanban) p.push(`${e.kanban} tarjetas kanban por estación`);
+  if (e.conwip) p.push(`máximo ${e.conwip} pedidos en el taller`);
+  if (e.mover) p.push(`${num(e.mover.minutos, 1)} min por unidad pasan de ${e.mover.de} a ${e.mover.a}`);
+  if (e.agrupar) p.push(typeof e.agrupar === "number" ? `hasta ${e.agrupar} pedidos seguidos de una familia` : "agrupa familias sin límite");
+  return p.join(", ") + ".";
+}
+function explorar() {
+  const f = D.comparacion.find(x => x.id === sel.value), e = D.escenarios[f.id];
+  $("descripcion").textContent = describir(e);
+  $("cifras").replaceChildren(...[["entrega", "Entrega promedio", 2, " días"], ["tarde", "Pedidos tarde", 0, " %"],
+    ["wip", "Unidades en el taller", 0, ""], ["metros", "Metros caminados por unidad", 1, ""]].map(([k, n, d, u]) => {
+    const div = document.createElement("div"); div.className = "tarjeta cifra";
+    const t = document.createElement("span"), b = document.createElement("b"), c = document.createElement("span");
+    t.textContent = n; b.textContent = num(f[k].media, d) + u;
+    const x = f[k].cambio;
+    if (!x) c.textContent = "Referencia";
+    else if (!x.significativo || !x.pct || Math.abs(x.pct) < .5) c.textContent = "Sin cambio apreciable";
+    else { c.textContent = `${x.media < 0 ? "▼" : "▲"} ${k === "tarde" ? num(Math.abs(x.media), 0) + " puntos" : num(Math.abs(x.pct), 0) + " %"} frente a hoy`; c.className = x.media < 0 ? "bien" : "mal"; }
+    div.append(t, b, c); return div;
+  }));
+
+  const s = svg("carga", 460, D.estaciones.length * 38 + 26, "Carga por estación"), izq = 78, w = 460 - izq - 44;
+  [0, 25, 50, 75, 100].forEach(v => {
+    const x = izq + v / 100 * w;
+    s.append(nodo("line", {x1: x, x2: x, y1: 0, y2: D.estaciones.length * 38, stroke: "var(--reja)"}));
+    s.append(nodo("text", {x, y: D.estaciones.length * 38 + 18, "text-anchor": "middle"}, v + " %"));
+  });
+  D.estaciones.forEach((est, i) => {
+    const y = i * 38 + 9, total = CAT.reduce((a, [k]) => a + f.uso[i][k], 0);
+    s.append(nodo("text", {x: 0, y: y + 14, class: "fuerte"}, est.nombre));
+    let x = izq;
+    CAT.forEach(([k, n, c]) => {
+      const an = f.uso[i][k] / 100 * w;
+      if (an < .3) return;
+      const g = nodo("g");
+      g.append(nodo("rect", {class: "pinta foco", x, y, width: Math.max(an - (an > 4 ? 2 : .5), .5), height: 20, fill: `var(${c})`}));
+      conGlobo(g, `${num(f.uso[i][k], 1)} % · ${n}`, [`${est.nombre}: ocupada ${num(total, 0)} % del turno`]);
+      s.append(g); x += an;
+    });
+    s.append(nodo("text", {x: x + 6, y: y + 14, class: "fuerte"}, num(total, 0) + " %"));
+  });
+  tabla("tabla-carga", ["Estación", ...CAT.map(c => c[1]), "Total"], D.estaciones.map((est, i) =>
+    [est.nombre, ...CAT.map(([k]) => num(f.uso[i][k], 1) + " %"), num(CAT.reduce((a, [k]) => a + f.uso[i][k], 0), 0) + " %"]));
+
+  const pts = D.estaciones.map(x => x[e.distribucion]);
+  const metros = pts.slice(1).reduce((a, p, i) => a + Math.abs(p[0] - pts[i][0]) + Math.abs(p[1] - pts[i][1]), 0);
+  $("titulo-plano").textContent = `Recorrido del material: ${num(metros, 0)} m de Corte a Empaque`
+    .replace("Corte", D.estaciones[0].nombre).replace("Empaque", D.estaciones.at(-1).nombre);
+  const todos = D.estaciones.flatMap(x => [x.actual, x.propuesta]);
+  const W = Math.max(...todos.map(p => p[0])) + 3, H = Math.max(...todos.map(p => p[1])) + 2, u = 460 / W;
+  const q = svg("plano", 460, H * u, "Plano del taller");
+  q.append(nodo("rect", {x: .5, y: .5, width: 459, height: H * u - 1, fill: "none", stroke: "var(--eje)", rx: 4}));
+  pts.slice(1).forEach((p, i) => q.append(nodo("path", {d: `M${pts[i][0] * u} ${pts[i][1] * u}H${p[0] * u}V${p[1] * u}`,
+    fill: "none", stroke: "var(--s1)", "stroke-width": 2, "stroke-linejoin": "round"})));
+  pts.forEach((p, i) => {
+    q.append(nodo("circle", {cx: p[0] * u, cy: p[1] * u, r: 11, fill: "var(--tinta)", stroke: "var(--sup)", "stroke-width": 2}));
+    q.append(nodo("text", {x: p[0] * u, y: p[1] * u + 4, "text-anchor": "middle", style: "fill:var(--sup);font-weight:600"}, i + 1));
+    q.append(nodo("text", {x: p[0] * u, y: p[1] * u - 16, "text-anchor": "middle", class: "fuerte",
+      style: "paint-order:stroke;stroke:var(--sup);stroke-width:4px"}, D.estaciones[i].nombre));
+  });
+}
+sel.addEventListener("change", explorar);
+
+/* ---- validación ---- */
+{
+  const e = D.validacion.entrega, r = D.robustez, m = D.medicion;
+  $("nota-validacion").textContent = `El modelo se ajustó con ${m.dias_ajuste} días de registros y se probó con los ` +
+    `${m.dias - m.dias_ajuste} siguientes. En esta medición erró ${num(Math.abs(e.error_pct), 1)} % en el tiempo de entrega. ` +
+    `Al repetir todo el estudio ${r.veces} veces con otra suerte, ${r.dentro_10} quedaron dentro de ±10 % y el peor error fue de ` +
+    `${num(r.peor, 0)} %. Cerca de la saturación, un error pequeño en los tiempos se vuelve grande en las esperas.`;
+  const fila = (n, v, d) => [n, num(v.medido, d), num(v.modelo, d), `${num(v.bajo, d)} a ${num(v.alto, d)}`, signo(v.error_pct, 1) + " %"];
+  tabla("tabla-validacion", ["Indicador", "Medido", "Modelo", "Intervalo del modelo (95 %)", "Error"],
+    [fila("Entrega (días)", e, 2), fila("Unidades por día", D.validacion.por_dia, 1)]);
+  const par = (a, k, d) => a.verdadero[k] ? `${num(a.estimado[k], d)} / ${num(a.verdadero[k], d)}` : "—";
+  tabla("tabla-parametros", ["Estación", "Minutos por unidad", "Variación (CV)", "Preparación (min)", "Entre fallas (min)", "Reparación (min)"],
+    D.estaciones.map(a => [a.nombre, par(a, "media", 2), par(a, "cv", 2), par(a, "preparacion", 1), par(a, "mtbf", 0), par(a, "mttr", 0)]));
+}
+
+dibujarComparacion(); dibujarCalor(); explorar();
+oscuro.addEventListener("change", dibujarCalor);
+let espera; addEventListener("resize", () => { clearTimeout(espera); espera = setTimeout(dibujarComparacion, 120); });
+</script>
+</body>
+</html>
