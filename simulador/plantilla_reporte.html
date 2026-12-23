@@ -1,0 +1,421 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Simulador de flujo y kanban</title>
+<style>
+:root {
+  color-scheme: light;
+  --plano: #f9f9f9; --sup: #ffffff; --tinta: #191919; --tinta2: #666666;
+  --reja: #e7e7e7; --eje: #c2c2c2; --borde: rgba(11,11,11,.10);
+  --s1: #257de0; --s2: #f47230; --s3: #00b894; --s4: #f2a600; --s5: #ee7fac;
+  --bien: #006c10; --mal: #b3261e;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --plano: #0b0b0b; --sup: #191919; --tinta: #efefef; --tinta2: #9c9c9c;
+    --reja: #303030; --eje: #474747; --borde: rgba(255,255,255,.10);
+    --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05; --s5: #e24d8b;
+    --bien: #53c556; --mal: #f2827a;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--plano); color: var(--tinta);
+  font: 15px/1.55 system-ui, -apple-system, "Segoe UI", sans-serif; }
+main { max-width: 1080px; margin: 0 auto; padding: 32px 16px 64px; }
+h1 { font-size: 28px; line-height: 1.2; margin: 0 0 8px; text-wrap: balance; }
+h2 { font-size: 20px; line-height: 1.3; margin: 48px 0 4px; text-wrap: balance; }
+h3 { font-size: 14px; margin: 0 0 12px; font-weight: 600; }
+p { max-width: 70ch; margin: 0 0 16px; }
+.suave { color: var(--tinta2); }
+.tarjeta { background: var(--sup); border: 1px solid var(--borde); border-radius: 8px; padding: 16px; min-width: 0; }
+.rejilla { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); }
+.cifras { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr)); margin: 16px 0; }
+.cifra b { display: block; font-size: 28px; line-height: 1.25; font-weight: 600; }
+.cifra span { display: block; color: var(--tinta2); font-size: 13px; }
+.cifra .bien { color: var(--bien); } .cifra .mal { color: var(--mal); }
+svg { display: block; width: 100%; height: auto; overflow: visible; }
+svg text { fill: var(--tinta2); font-size: 12px; font-family: inherit; }
+svg text.fuerte { fill: var(--tinta); }
+.marca { cursor: default; outline: none; }
+.marca:hover .pinta, .marca:focus-visible .pinta { filter: brightness(1.12); }
+.marca:focus-visible .foco { stroke: var(--tinta); stroke-width: 2; }
+.guia { opacity: 0; } .marca:hover .guia, .marca:focus-visible .guia { opacity: .6; }
+.leyenda { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 13px; color: var(--tinta2); margin-top: 12px; }
+.leyenda i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; }
+label { font-size: 14px; }
+select { font: inherit; color: inherit; background: var(--sup); border: 1px solid var(--eje);
+  border-radius: 6px; padding: 6px 10px; margin-left: 8px; max-width: 100%; }
+details { margin-top: 12px; font-size: 14px; }
+summary { cursor: pointer; color: var(--tinta2); }
+.tabla { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; margin-top: 8px; font-size: 14px; }
+th, td { text-align: right; padding: 6px 12px 6px 0; border-bottom: 1px solid var(--reja);
+  font-variant-numeric: tabular-nums; white-space: nowrap; }
+th { font-weight: 600; color: var(--tinta2); }
+th:first-child, td:first-child { text-align: left; }
+#globo { position: fixed; z-index: 5; pointer-events: none; background: var(--sup); color: var(--tinta);
+  border: 1px solid var(--borde); box-shadow: 0 4px 16px rgba(0,0,0,.18); border-radius: 6px;
+  padding: 8px 12px; font-size: 13px; max-width: 280px; visibility: hidden; }
+#globo b { display: block; font-size: 15px; } #globo span { display: block; color: var(--tinta2); }
+</style>
+</head>
+<body>
+<main>
+  <h1>¿Qué acorta de verdad la entrega en este taller?</h1>
+  <p class="suave" id="intro"></p>
+  <p id="hallazgo"></p>
+
+  <h2>Efecto de cada cambio</h2>
+  <p class="suave" id="nota-comparacion"></p>
+  <div class="tarjeta"><div id="comparacion"></div>
+    <details><summary>Ver tabla</summary><div class="tabla" id="tabla-comparacion"></div></details></div>
+
+  <h2>¿De qué tamaño los contenedores y cuántas tarjetas?</h2>
+  <p class="suave" id="nota-barrido"></p>
+  <div class="rejilla">
+    <div class="tarjeta"><h3>Tiempo de entrega, en días</h3><div id="calor-entrega"></div></div>
+    <div class="tarjeta"><h3>Unidades dentro del taller</h3><div id="calor-wip"></div></div>
+  </div>
+
+  <h2>¿Conviene agrupar los pedidos de la misma familia?</h2>
+  <p id="nota-familia"></p>
+  <div class="rejilla">
+    <div class="tarjeta"><h3>Cambio en la entrega frente a no agrupar, en %</h3><div id="linea-cambio"></div>
+      <div class="leyenda" id="leyenda-cambio"></div></div>
+    <div class="tarjeta"><h3>Entrega promedio de cada familia, en días (el eje no empieza en cero)</h3><div id="linea-familia"></div>
+      <div class="leyenda" id="leyenda-familia"></div></div>
+  </div>
+  <details><summary>Ver tablas</summary>
+    <div class="tabla" id="tabla-familia"></div><div class="tabla" id="tabla-bases"></div></details>
+
+  <h2>Explora un escenario</h2>
+  <p><label>Escenario <select id="escenario"></select></label></p>
+  <p class="suave" id="descripcion"></p>
+  <div class="cifras" id="cifras"></div>
+  <div class="rejilla">
+    <div class="tarjeta"><h3>En qué se va el turno de cada estación</h3><div id="carga"></div>
+      <div class="leyenda" id="leyenda"></div>
+      <details><summary>Ver tabla</summary><div class="tabla" id="tabla-carga"></div></details></div>
+    <div class="tarjeta"><h3 id="titulo-plano"></h3><div id="plano"></div></div>
+  </div>
+
+  <h2>¿Se puede confiar en el modelo?</h2>
+  <p id="nota-validacion"></p>
+  <div class="tarjeta">
+    <div class="tabla" id="tabla-validacion"></div>
+    <details><summary>Parámetros estimados frente a los verdaderos</summary>
+      <div class="tabla" id="tabla-parametros"></div></details>
+  </div>
+</main>
+<div id="globo" role="status"></div>
+<script type="application/json" id="datos">__DATOS__</script>
+<script>
+"use strict";
+const D = JSON.parse(document.getElementById("datos").textContent);
+const $ = id => document.getElementById(id);
+const num = (x, d = 2) => x.toLocaleString("es", {minimumFractionDigits: d, maximumFractionDigits: d});
+const signo = (x, d = 0) => (x > 0 ? "+" : x < 0 ? "−" : "") + num(Math.abs(x), d);
+const base = D.comparacion[0];
+
+/* ---- utilidades ---- */
+function svg(padre, ancho, alto, titulo) {
+  const s = nodo("svg", {viewBox: `0 0 ${ancho} ${alto}`, role: "group", "aria-label": titulo});
+  $(padre).replaceChildren(s);
+  return s;
+}
+function nodo(tipo, attrs = {}, texto) {
+  const n = document.createElementNS("http://www.w3.org/2000/svg", tipo);
+  for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
+  if (texto !== undefined) n.textContent = texto;
+  return n;
+}
+const globo = $("globo");
+function conGlobo(g, titulo, lineas) {
+  g.setAttribute("class", "marca");
+  g.setAttribute("tabindex", "0");
+  g.setAttribute("role", "img");
+  g.setAttribute("aria-label", [titulo, ...lineas].join(". "));
+  const mostrar = (x, y) => {
+    const b = document.createElement("b"); b.textContent = titulo;
+    globo.replaceChildren(b, ...lineas.map(l => {
+      const s = document.createElement("span"); s.textContent = l; return s; }));
+    const r = globo.getBoundingClientRect();
+    globo.style.left = Math.max(8, Math.min(x + 14, innerWidth - r.width - 8)) + "px";
+    globo.style.top = (y + 18 + r.height > innerHeight ? y - r.height - 12 : y + 18) + "px";
+    globo.style.visibility = "visible";
+  };
+  const ocultar = () => globo.style.visibility = "hidden";
+  g.addEventListener("pointermove", e => mostrar(e.clientX, e.clientY));
+  g.addEventListener("pointerleave", ocultar);
+  g.addEventListener("focus", () => { const r = g.getBoundingClientRect(); mostrar(r.x + r.width / 2, r.y + r.height / 2); });
+  g.addEventListener("blur", ocultar);
+}
+function tabla(padre, cabeza, filas) {
+  const t = document.createElement("table");
+  const fila = (celdas, tipo) => {
+    const tr = document.createElement("tr");
+    celdas.forEach(c => { const x = document.createElement(tipo); x.textContent = c; tr.append(x); });
+    return tr;
+  };
+  const h = document.createElement("thead"), b = document.createElement("tbody");
+  h.append(fila(cabeza, "th")); filas.forEach(f => b.append(fila(f, "td")));
+  t.append(h, b); $(padre).replaceChildren(t);
+}
+function pasos(max) {
+  const bruto = max / 4, p = 10 ** Math.floor(Math.log10(bruto));
+  const paso = [1, 2, 2.5, 5, 10].map(k => k * p).find(k => k >= bruto);
+  const v = []; for (let x = 0; x <= max + paso * .001; x += paso) v.push(x);
+  if (v.at(-1) < max) v.push(v.at(-1) + paso);
+  return v;
+}
+
+/* ---- textos ---- */
+$("intro").textContent = `${D.taller.nombre}: línea de ${D.estaciones.length} estaciones, unas ` +
+  `${num(D.taller.demanda, 0)} unidades por día y entrega prometida en ${num(D.taller.promesa, 0)} ` +
+  `${D.taller.promesa === 1 ? "día" : "días"}. El taller no existe: todos los datos son simulados.`;
+{
+  const solos = D.comparacion.slice(1).filter(f => f.entrega.cambio.significativo &&
+    ["distribucion", "lote", "preparacion", "kanban", "conwip", "mover", "agrupar"].filter(k =>
+      JSON.stringify(D.escenarios[f.id][k]) !== JSON.stringify(D.escenarios[base.id][k])).length === 1);
+  const mejor = [...solos].sort((a, b) => a.entrega.media - b.entrega.media)[0];
+  const total = [...D.comparacion].sort((a, b) => a.entrega.media - b.entrega.media)[0];
+  const partes = [`Hoy un pedido tarda ${num(base.entrega.media)} días y ${num(base.tarde.media, 0)} % llega tarde.`];
+  if (mejor && mejor.entrega.cambio.media < 0) partes.push(
+    `El cambio individual que más ayuda es «${mejor.nombre}» (${signo(mejor.entrega.cambio.pct)} %).`);
+  if (total !== base && total !== mejor) partes.push(
+    `«${total.nombre}» baja la entrega a ${num(total.entrega.media)} días y los retrasos a ${num(total.tarde.media, 0)} %.`);
+  $("hallazgo").textContent = partes.join(" ");
+}
+$("nota-comparacion").textContent = `Cada punto es el promedio de ${D.experimento.replicas} simulaciones de ` +
+  `${D.experimento.dias} días; la línea horizontal es su intervalo de confianza de ${num(D.experimento.confianza * 100, 0)} %. ` +
+  `La línea punteada marca la situación actual.`;
+$("nota-barrido").textContent = `Parte de «${D.barrido_base}» y cambia solo dos valores: cuántas unidades viajan juntas ` +
+  `y cuántos contenedores pueden esperar ante cada estación. Cuanto más resalta la celda, peor el resultado.`;
+
+/* ---- comparación ---- */
+function dibujarComparacion() {
+  const paneles = [["entrega", "Entrega, en días", 2], ["tarde", "Pedidos tarde, en %", 0], ["wip", "Unidades en el taller", 0]];
+  const angosto = $("comparacion").clientWidth < 640;
+  const nombre = angosto ? 0 : 190, fila = angosto ? 44 : 32, arriba = 28, sep = 48;
+  const ancho = angosto ? 340 : 1000, cols = angosto ? 1 : 3;
+  const w = (ancho - nombre - sep * cols) / cols, altoPanel = D.comparacion.length * fila;
+  const s = svg("comparacion", ancho, (altoPanel + arriba + 40) * (angosto ? 3 : 1), "Comparación de escenarios");
+  paneles.forEach(([k, titulo, dec], j) => {
+    const x0 = angosto ? 8 : nombre + j * (w + sep), y0 = angosto ? j * (altoPanel + arriba + 40) : 0;
+    const marcas = pasos(Math.max(...D.comparacion.map(f => f[k].alto)));
+    const x = v => x0 + v / marcas.at(-1) * w;
+    s.append(nodo("text", {x: x0, y: y0 + 12, class: "fuerte", "font-weight": 600}, titulo));
+    marcas.forEach(v => {
+      s.append(nodo("line", {x1: x(v), x2: x(v), y1: y0 + arriba, y2: y0 + arriba + altoPanel, stroke: "var(--reja)"}));
+      s.append(nodo("text", {x: x(v), y: y0 + arriba + altoPanel + 18, "text-anchor": "middle"},
+        num(v, marcas[1] % 1 ? (marcas[1] * 10 % 1 ? 2 : 1) : 0)));
+    });
+    s.append(nodo("line", {x1: x(base[k].media), x2: x(base[k].media), y1: y0 + arriba, y2: y0 + arriba + altoPanel,
+      stroke: "var(--tinta2)", "stroke-width": 1.5, "stroke-dasharray": "6 4"}));
+    D.comparacion.forEach((f, i) => {
+      const y = y0 + arriba + i * fila + (angosto ? 30 : fila / 2), v = f[k], c = v.cambio;
+      if (angosto) s.append(nodo("text", {x: x0, y: y - 12, class: "fuerte", style: "paint-order:stroke;stroke:var(--sup);stroke-width:4px"}, f.nombre));
+      else if (j === 0) s.append(nodo("text", {x: 0, y: y + 4, class: "fuerte"}, f.nombre));
+      const g = nodo("g");
+      g.append(nodo("rect", {class: "foco", x: x0 - 6, y: y - 12, width: w + 12, height: 24, fill: "transparent", rx: 4}));
+      g.append(nodo("line", {x1: x(v.bajo), x2: x(v.alto), y1: y, y2: y, stroke: "var(--s1)", "stroke-width": 2, "stroke-linecap": "round"}));
+      g.append(nodo("circle", {class: "pinta", cx: x(v.media), cy: y, r: 5, fill: "var(--s1)", stroke: "var(--sup)", "stroke-width": 2}));
+      conGlobo(g, `${num(v.media, dec)} · ${f.nombre}`, [
+        `Intervalo: ${num(v.bajo, dec)} a ${num(v.alto, dec)}`,
+        c ? `Cambio: ${signo(c.media, dec)}${c.pct === null ? "" : ` (${signo(c.pct)} %)`}` : `Referencia de las demás`,
+        ...(c && !c.significativo ? ["La diferencia no es concluyente"] : [])]);
+      s.append(g);
+    });
+  });
+}
+tabla("tabla-comparacion", ["Escenario", "Entrega (días)", "Cambio", "Percentil 95 (días)", "Tarde", "En taller (u)", "Dentro del taller (días)", "Unidades/día", "Metros/unidad"],
+  D.comparacion.map(f => [f.nombre, num(f.entrega.media),
+    f.entrega.cambio ? `${signo(f.entrega.cambio.pct)} %${f.entrega.cambio.significativo ? "" : " (no concluyente)"}` : "—",
+    num(f.entrega_p95.media), num(f.tarde.media, 0) + " %", num(f.wip.media, 0), num(f.piso.media), num(f.por_dia.media, 1), num(f.metros.media, 1)]));
+
+/* ---- mapas de calor ---- */
+const AZUL = ["#cce3fd", "#b6d5f8", "#9dc8f7", "#84b9f3", "#6aabf1", "#519ced", "#338ced", "#257de0", "#2370cd", "#1b64be", "#1757ac", "#0f4a96", "#0e3d7e"];
+const oscuro = matchMedia("(prefers-color-scheme: dark)");
+function luz(hex) {
+  const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255).map(c => c <= .04045 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4);
+  return .2126 * r + .7152 * g + .0722 * b;
+}
+function calor(id, k, dec, unidad) {
+  const lotes = [...new Set(D.barrido.map(b => b.lote))], tarj = [...new Set(D.barrido.map(b => b.tarjetas))];
+  const izq = 44, cw = (440 - izq) / tarj.length, ch = 40, rampa = oscuro.matches ? [...AZUL].reverse() : AZUL;
+  const s = svg(id, 440, lotes.length * ch + 46, "Mapa de calor");
+  const v = D.barrido.map(b => b[k]), min = Math.min(...v), max = Math.max(...v);
+  lotes.forEach((l, i) => s.append(nodo("text", {x: izq - 10, y: i * ch + ch / 2 + 4, "text-anchor": "end"}, l)));
+  tarj.forEach((t, j) => s.append(nodo("text", {x: izq + j * cw + cw / 2, y: lotes.length * ch + 18, "text-anchor": "middle"}, t)));
+  s.append(nodo("text", {x: izq + (440 - izq) / 2, y: lotes.length * ch + 40, "text-anchor": "middle"}, "Tarjetas por estación"));
+  s.append(nodo("text", {transform: `translate(8 ${lotes.length * ch / 2}) rotate(-90)`, "text-anchor": "middle"}, "Unidades por contenedor"));
+  D.barrido.forEach(b => {
+    const i = lotes.indexOf(b.lote), j = tarj.indexOf(b.tarjetas);
+    const color = rampa[Math.round((b[k] - min) / (max - min || 1) * (rampa.length - 1))];
+    const g = nodo("g");
+    g.append(nodo("rect", {class: "pinta foco", x: izq + j * cw + 1, y: i * ch + 1, width: cw - 2, height: ch - 2, rx: 3, fill: color}));
+    g.append(nodo("text", {x: izq + j * cw + cw / 2, y: i * ch + ch / 2 + 4, "text-anchor": "middle",
+      style: `fill:${luz(color) > .3 ? "#0b0b0b" : "#ffffff"}`}, num(b[k], dec)));
+    conGlobo(g, `${num(b[k], dec)} ${unidad}`, [`${b.tarjetas} ${b.tarjetas === 1 ? "tarjeta" : "tarjetas"} de ${b.lote} u`,
+      `Entrega ${num(b.entrega)} días · tarde ${num(b.tarde, 0)} %`, `En el taller ${num(b.wip, 0)} u · ${num(b.metros, 1)} m por unidad`]);
+    s.append(g);
+  });
+}
+function dibujarCalor() { calor("calor-entrega", "entrega", 2, "días"); calor("calor-wip", "wip", 0, "unidades"); }
+
+/* ---- agrupar por familia ---- */
+function lineas(id, etiquetas, series, dec, sufijo, cero) {
+  const s = svg(id, 440, 262, "Efecto del límite de agrupación"), izq = 40, der = 14, arr = 8, alto = 190;
+  const v = series.flatMap(q => [...q.valores, ...(q.bajo || []), ...(q.alto || [])]).concat(cero ? [0] : []);
+  let lo = Math.min(...v), hi = Math.max(...v);
+  const bruto = (hi - lo || 1) / 4, pot = 10 ** Math.floor(Math.log10(bruto));
+  const paso = [1, 2, 2.5, 5, 10].map(k => k * pot).find(k => k >= bruto);
+  lo = Math.floor(lo / paso + 1e-9) * paso; hi = Math.ceil(hi / paso - 1e-9) * paso;
+  const x = j => izq + 16 + j * (440 - izq - der - 32) / (etiquetas.length - 1), y = u => arr + (hi - u) / (hi - lo) * alto;
+  const decEje = paso >= 1 ? 0 : Math.ceil(-Math.log10(paso) - 1e-9) + (/25/.test(String(paso)) ? 1 : 0);
+  for (let u = lo; u <= hi + paso * .01; u += paso) {
+    const esCero = cero && Math.abs(u) < paso * .01;
+    s.append(nodo("line", {x1: izq, x2: 440 - der, y1: y(u), y2: y(u), stroke: esCero ? "var(--eje)" : "var(--reja)"}));
+    s.append(nodo("text", {x: izq - 8, y: y(u) + 4, "text-anchor": "end"}, cero ? signo(esCero ? 0 : u, decEje) : num(u, decEje)));
+  }
+  etiquetas.forEach((e, j) => s.append(nodo("text", {x: x(j), y: arr + alto + 20, "text-anchor": "middle", style: "font-size:11px"}, e)));
+  s.append(nodo("text", {x: (izq + 440 - der) / 2, y: arr + alto + 46, "text-anchor": "middle"}, "Máximo de pedidos seguidos de una familia"));
+  series.forEach(q => {
+    if (q.bajo) s.append(nodo("path", {fill: `var(${q.color})`, opacity: .1,
+      d: "M" + q.alto.map((u, j) => `${x(j)} ${y(u)}`).join("L") + "L" + q.bajo.map((u, j) => `${x(j)} ${y(u)}`).reverse().join("L") + "Z"}));
+    s.append(nodo("path", {fill: "none", stroke: `var(${q.color})`, "stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round",
+      d: "M" + q.valores.map((u, j) => `${x(j)} ${y(u)}`).join("L")}));
+    q.valores.forEach((u, j) => s.append(nodo("circle", {cx: x(j), cy: y(u), r: 4, fill: `var(${q.color})`, stroke: "var(--sup)", "stroke-width": 2})));
+  });
+  const ancho = x(1) - x(0);
+  etiquetas.forEach((e, j) => {
+    const g = nodo("g");
+    g.append(nodo("rect", {class: "foco", x: x(j) - ancho / 2, y: arr, width: ancho, height: alto + 26, fill: "transparent"}));
+    g.append(nodo("line", {class: "guia", x1: x(j), x2: x(j), y1: arr, y2: arr + alto, stroke: "var(--tinta2)"}));
+    conGlobo(g, /^\d/.test(e) ? `Hasta ${e} seguidos` : e, series.map(q => `${cero ? signo(q.valores[j], dec) : num(q.valores[j], dec)}${sufijo} · ${q.nombre}`));
+    s.append(g);
+  });
+}
+function leyenda(id, series) {
+  $(id).replaceChildren(...series.map(q => { const a = document.createElement("span"), i = document.createElement("i");
+    i.style.cssText = `background:var(${q.color});height:3px;width:16px;vertical-align:middle`; a.append(i, q.nombre); return a; }));
+}
+{
+  const A = D.agrupacion, hoy = A.demandas[0].filas, nombres = Object.keys(hoy[0].familias), et = hoy.map(f => f.limite);
+  const ref = hoy.find(f => f.limite === String(A.referencia)) || hoy.at(-1), alta = A.demandas[1].filas.find(f => f.limite === ref.limite);
+  const sD = A.demandas.map((d, k) => ({nombre: `${num(d.demanda, 0)} unidades por día${k ? "" : " (hoy)"}`, color: ["--s1", "--s2"][k],
+    valores: d.filas.map(f => f.cambio.pct), bajo: d.filas.map(f => f.cambio.bajo), alto: d.filas.map(f => f.cambio.alto)}));
+  const sF = nombres.map((n, k) => ({nombre: n, color: ["--s1", "--s2", "--s3", "--s4", "--s5"][k], valores: hoy.map(f => f.familias[n].entrega)}));
+  lineas("linea-cambio", et, sD, 1, " %", true); leyenda("leyenda-cambio", sD);
+  lineas("linea-familia", et, sF, 2, " días", false); leyenda("leyenda-familia", sF);
+  $("nota-familia").textContent = `La primera estación sigue con la misma familia hasta un máximo de pedidos mientras otras esperan. ` +
+    `Con un máximo de ${ref.limite}, su preparación baja de ${num(hoy[0].preparacion, 1)} % a ${num(ref.preparacion, 1)} % del turno y la entrega cambia ` +
+    `${signo(ref.cambio.pct, 1)} %; con más demanda, ${signo(alta.cambio.pct, 1)} %. ` +
+    A.bases.map(b => `Sobre «${b.nombre}» el efecto adicional es ${signo(b.cambio.pct, 1)} %${b.cambio.significativo ? "" : ", no concluyente"}.`).join(" ");
+  tabla("tabla-familia", ["Máximo seguidos", "Entrega (días)", "Cambio", "Intervalo", "Preparación", ...nombres.map(n => `${n} (días)`), ...nombres.map(n => `${n}, percentil 95`)],
+    hoy.map((f, k) => [f.limite, num(f.entrega), k ? signo(f.cambio.pct, 1) + " %" : "—", k ? `${signo(f.cambio.bajo, 1)} a ${signo(f.cambio.alto, 1)} %` : "—",
+      num(f.preparacion, 1) + " %", ...nombres.map(n => num(f.familias[n].entrega)), ...nombres.map(n => num(f.familias[n].entrega_p95))]));
+  tabla("tabla-bases", [`Agrupar hasta ${A.referencia} sobre…`, "Sin agrupar (días)", "Agrupando (días)", "Cambio"],
+    A.bases.map(b => [b.nombre, num(b.sin), num(b.con), signo(b.cambio.pct, 1) + " %"]));
+}
+
+/* ---- explorador ---- */
+const CAT = [["proceso", "Trabajo", "--s1"], ["preparacion", "Preparación", "--s2"], ["traslado", "Traslado", "--s3"],
+             ["paro", "Máquina parada", "--s4"], ["bloqueo", "Bloqueada por kanban", "--s5"]];
+const sel = $("escenario");
+D.comparacion.forEach(f => { const o = document.createElement("option"); o.value = f.id; o.textContent = f.nombre; sel.append(o); });
+sel.value = D.comparacion.at(-1).id;
+CAT.forEach(([, n, c]) => { const x = document.createElement("span"), i = document.createElement("i");
+  i.style.background = `var(${c})`; x.append(i, n); $("leyenda").append(x); });
+
+function describir(e) {
+  const p = [`Estaciones en su ubicación ${e.distribucion}`];
+  p.push(e.lote >= 15 ? "el pedido viaja completo" : `contenedores de ${e.lote}`);
+  if (e.preparacion !== 1) p.push(`preparación al ${num(e.preparacion * 100, 0)} % del tiempo actual`);
+  if (e.kanban) p.push(`${e.kanban} tarjetas kanban por estación`);
+  if (e.conwip) p.push(`máximo ${e.conwip} pedidos en el taller`);
+  if (e.mover) p.push(`${num(e.mover.minutos, 1)} min por unidad pasan de ${e.mover.de} a ${e.mover.a}`);
+  if (e.agrupar) p.push(typeof e.agrupar === "number" ? `hasta ${e.agrupar} pedidos seguidos de una familia` : "agrupa familias sin límite");
+  return p.join(", ") + ".";
+}
+function explorar() {
+  const f = D.comparacion.find(x => x.id === sel.value), e = D.escenarios[f.id];
+  $("descripcion").textContent = describir(e);
+  $("cifras").replaceChildren(...[["entrega", "Entrega promedio", 2, " días"], ["tarde", "Pedidos tarde", 0, " %"],
+    ["wip", "Unidades en el taller", 0, ""], ["metros", "Metros caminados por unidad", 1, ""]].map(([k, n, d, u]) => {
+    const div = document.createElement("div"); div.className = "tarjeta cifra";
+    const t = document.createElement("span"), b = document.createElement("b"), c = document.createElement("span");
+    t.textContent = n; b.textContent = num(f[k].media, d) + u;
+    const x = f[k].cambio;
+    if (!x) c.textContent = "Referencia";
+    else if (!x.significativo || !x.pct || Math.abs(x.pct) < .5) c.textContent = "Sin cambio apreciable";
+    else { c.textContent = `${x.media < 0 ? "▼" : "▲"} ${k === "tarde" ? num(Math.abs(x.media), 0) + " puntos" : num(Math.abs(x.pct), 0) + " %"} frente a hoy`; c.className = x.media < 0 ? "bien" : "mal"; }
+    div.append(t, b, c); return div;
+  }));
+
+  const s = svg("carga", 460, D.estaciones.length * 38 + 26, "Carga por estación"), izq = 78, w = 460 - izq - 44;
+  [0, 25, 50, 75, 100].forEach(v => {
+    const x = izq + v / 100 * w;
+    s.append(nodo("line", {x1: x, x2: x, y1: 0, y2: D.estaciones.length * 38, stroke: "var(--reja)"}));
+    s.append(nodo("text", {x, y: D.estaciones.length * 38 + 18, "text-anchor": "middle"}, v + " %"));
+  });
+  D.estaciones.forEach((est, i) => {
+    const y = i * 38 + 9, total = CAT.reduce((a, [k]) => a + f.uso[i][k], 0);
+    s.append(nodo("text", {x: 0, y: y + 14, class: "fuerte"}, est.nombre));
+    let x = izq;
+    CAT.forEach(([k, n, c]) => {
+      const an = f.uso[i][k] / 100 * w;
+      if (an < .3) return;
+      const g = nodo("g");
+      g.append(nodo("rect", {class: "pinta foco", x, y, width: Math.max(an - (an > 4 ? 2 : .5), .5), height: 20, fill: `var(${c})`}));
+      conGlobo(g, `${num(f.uso[i][k], 1)} % · ${n}`, [`${est.nombre}: ocupada ${num(total, 0)} % del turno`]);
+      s.append(g); x += an;
+    });
+    s.append(nodo("text", {x: x + 6, y: y + 14, class: "fuerte"}, num(total, 0) + " %"));
+  });
+  tabla("tabla-carga", ["Estación", ...CAT.map(c => c[1]), "Total"], D.estaciones.map((est, i) =>
+    [est.nombre, ...CAT.map(([k]) => num(f.uso[i][k], 1) + " %"), num(CAT.reduce((a, [k]) => a + f.uso[i][k], 0), 0) + " %"]));
+
+  const pts = D.estaciones.map(x => x[e.distribucion]);
+  const metros = pts.slice(1).reduce((a, p, i) => a + Math.abs(p[0] - pts[i][0]) + Math.abs(p[1] - pts[i][1]), 0);
+  $("titulo-plano").textContent = `Recorrido del material: ${num(metros, 0)} m de Corte a Empaque`
+    .replace("Corte", D.estaciones[0].nombre).replace("Empaque", D.estaciones.at(-1).nombre);
+  const todos = D.estaciones.flatMap(x => [x.actual, x.propuesta]);
+  const W = Math.max(...todos.map(p => p[0])) + 3, H = Math.max(...todos.map(p => p[1])) + 2, u = 460 / W;
+  const q = svg("plano", 460, H * u, "Plano del taller");
+  q.append(nodo("rect", {x: .5, y: .5, width: 459, height: H * u - 1, fill: "none", stroke: "var(--eje)", rx: 4}));
+  pts.slice(1).forEach((p, i) => q.append(nodo("path", {d: `M${pts[i][0] * u} ${pts[i][1] * u}H${p[0] * u}V${p[1] * u}`,
+    fill: "none", stroke: "var(--s1)", "stroke-width": 2, "stroke-linejoin": "round"})));
+  pts.forEach((p, i) => {
+    q.append(nodo("circle", {cx: p[0] * u, cy: p[1] * u, r: 11, fill: "var(--tinta)", stroke: "var(--sup)", "stroke-width": 2}));
+    q.append(nodo("text", {x: p[0] * u, y: p[1] * u + 4, "text-anchor": "middle", style: "fill:var(--sup);font-weight:600"}, i + 1));
+    q.append(nodo("text", {x: p[0] * u, y: p[1] * u - 16, "text-anchor": "middle", class: "fuerte",
+      style: "paint-order:stroke;stroke:var(--sup);stroke-width:4px"}, D.estaciones[i].nombre));
+  });
+}
+sel.addEventListener("change", explorar);
+
+/* ---- validación ---- */
+{
+  const e = D.validacion.entrega, r = D.robustez, m = D.medicion;
+  $("nota-validacion").textContent = `El modelo se ajustó con ${m.dias_ajuste} días de registros y se probó con los ` +
+    `${m.dias - m.dias_ajuste} siguientes. En esta medición erró ${num(Math.abs(e.error_pct), 1)} % en el tiempo de entrega. ` +
+    `Al repetir todo el estudio ${r.veces} veces con otra suerte, ${r.dentro_10} quedaron dentro de ±10 % y el peor error fue de ` +
+    `${num(r.peor, 0)} %. Cerca de la saturación, un error pequeño en los tiempos se vuelve grande en las esperas.`;
+  const fila = (n, v, d) => [n, num(v.medido, d), num(v.modelo, d), `${num(v.bajo, d)} a ${num(v.alto, d)}`, signo(v.error_pct, 1) + " %"];
+  tabla("tabla-validacion", ["Indicador", "Medido", "Modelo", "Intervalo del modelo (95 %)", "Error"],
+    [fila("Entrega (días)", e, 2), fila("Unidades por día", D.validacion.por_dia, 1)]);
+  const par = (a, k, d) => a.verdadero[k] ? `${num(a.estimado[k], d)} / ${num(a.verdadero[k], d)}` : "—";
+  tabla("tabla-parametros", ["Estación", "Minutos por unidad", "Variación (CV)", "Preparación (min)", "Entre fallas (min)", "Reparación (min)"],
+    D.estaciones.map(a => [a.nombre, par(a, "media", 2), par(a, "cv", 2), par(a, "preparacion", 1), par(a, "mtbf", 0), par(a, "mttr", 0)]));
+}
+
+dibujarComparacion(); dibujarCalor(); explorar();
+oscuro.addEventListener("change", dibujarCalor);
+let espera; addEventListener("resize", () => { clearTimeout(espera); espera = setTimeout(dibujarComparacion, 120); });
+</script>
+</body>
+</html>

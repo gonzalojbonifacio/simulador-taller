@@ -1,0 +1,182 @@
+# ============================================================================
+#  SUPUESTOS DEL TALLER FICTICIO
+#  Todo lo inventado vive en este archivo. Cambia un valor, corre
+#  "python main.py" y se recalcula todo el proyecto.
+#  Tiempos en minutos, distancias en metros.
+# ============================================================================
+
+[taller]
+nombre = "Taller ficticio de soportes metálicos"
+minutos_por_dia = 450          # 8 h menos pausas y limpieza
+demanda_por_dia = 90           # unidades
+promesa_dias = 1               # plazo prometido al cliente
+cv_llegadas = 0.8              # 0 = pedidos a intervalos exactos, 1 = al azar
+distribucion_tiempos = "lognormal"   # "lognormal" o "gamma"
+velocidad_caminata = 60        # m/min
+manejo_por_traslado = 0.25     # cargar y descargar el contenedor, por viaje
+
+# Tamaño de los pedidos y su frecuencia (promedio: 10 unidades)
+tamanos_pedido = [5, 10, 15]
+prob_tamanos = [0.3, 0.4, 0.3]
+
+[familias]
+"Soporte L" = 0.5
+"Soporte U" = 0.3
+"Placa base" = 0.2
+
+# Efecto real que el modelo NO conoce: sirve para que la validación tenga sentido.
+[realidad_oculta]
+fatiga_desde = 360             # minuto del turno en que empieza
+fatiga_factor = 1.06           # los tiempos suben 6 %
+
+# ---- Estaciones, en orden de proceso ---------------------------------------
+# media y cv: tiempo por unidad. preparacion: cambio de familia.
+# mtbf y mttr: minutos de trabajo entre fallas y de reparación (0 = no falla).
+[[estacion]]
+nombre = "Corte"
+media = 3.4
+cv = 0.15
+preparacion = 12
+mtbf = 0
+mttr = 0
+actual = [2, 2]
+propuesta = [3, 3]
+
+[[estacion]]
+nombre = "Taladrado"
+media = 4.0
+cv = 0.20
+preparacion = 5
+mtbf = 900
+mttr = 45
+actual = [14, 4]
+propuesta = [7, 3]
+
+[[estacion]]
+nombre = "Doblado"
+media = 3.3
+cv = 0.20
+preparacion = 10
+mtbf = 0
+mttr = 0
+actual = [4, 10]
+propuesta = [11, 3]
+
+[[estacion]]
+nombre = "Ensamble"
+media = 4.4
+cv = 0.30
+preparacion = 0
+mtbf = 0
+mttr = 0
+actual = [17, 9]
+propuesta = [11, 7]
+
+[[estacion]]
+nombre = "Empaque"
+media = 2.9
+cv = 0.20
+preparacion = 0
+mtbf = 0
+mttr = 0
+actual = [3, 6]
+propuesta = [7, 7]
+
+# ---- Medición en el taller virtual -----------------------------------------
+[medicion]
+dias = 60
+dias_ajuste = 40               # con estos se estiman los parámetros; el resto valida
+error_tiempos = 0.05           # precisión buscada en el estudio de tiempos
+piloto = 15                    # observaciones iniciales por estación
+prob_error_captura = 0.01      # punto decimal mal puesto
+prob_fin_faltante = 0.015      # operaciones sin hora de fin
+semilla = 2027
+
+# ---- Experimentos ------------------------------------------------------------
+[experimento]
+replicas = 40
+dias_calentamiento = 30
+dias = 120
+confianza = 0.95
+semilla = 11
+
+# ---- Escenarios --------------------------------------------------------------
+# distribucion: "actual" o "propuesta" (coordenadas de arriba)
+# lote_traslado: unidades que viajan juntas; 15 = el pedido completo
+# factor_preparacion: 0.5 = preparar tarda la mitad
+# kanban: máximo de contenedores esperando ante cada estación
+# conwip: máximo de pedidos dentro del taller
+# mover: minutos por unidad que pasan de una estación a otra
+# agrupar: pedidos seguidos de la misma familia mientras otras esperan
+#          (2 o más; inf = sin límite; si falta, se atiende por orden de llegada)
+[[escenario]]
+id = "actual"
+nombre = "Situación actual"
+
+[[escenario]]
+id = "layout"
+nombre = "Reubicar estaciones"
+distribucion = "propuesta"
+
+[[escenario]]
+id = "smed"
+nombre = "Preparar en la mitad"
+factor_preparacion = 0.5
+
+[[escenario]]
+id = "familia"
+nombre = "Agrupar por familia"
+agrupar = 4
+
+[[escenario]]
+id = "lotes"
+nombre = "Trasladar de 5 en 5"
+lote_traslado = 5
+
+[[escenario]]
+id = "balance"
+nombre = "Rebalancear ensamble"
+mover = { de = "Ensamble", a = "Empaque", minutos = 0.6 }
+
+[[escenario]]
+id = "kanban"
+nombre = "Solo kanban"
+kanban = 2
+
+[[escenario]]
+id = "conwip"
+nombre = "Solo límite de pedidos"
+conwip = 6
+
+# La recomendación si solo se pueden hacer dos cambios
+[[escenario]]
+id = "recomendado"
+nombre = "Preparar + ensamble"
+factor_preparacion = 0.5
+mover = { de = "Ensamble", a = "Empaque", minutos = 0.6 }
+
+[[escenario]]
+id = "combinado"
+nombre = "Todo combinado"
+distribucion = "propuesta"
+factor_preparacion = 0.5
+lote_traslado = 2
+kanban = 2
+agrupar = 4
+mover = { de = "Ensamble", a = "Empaque", minutos = 0.6 }
+
+# ---- Barrido de tarjetas -----------------------------------------------------
+# Parte del escenario "combinado" y prueba cada pareja de valores.
+[barrido]
+base = "combinado"
+lotes = [1, 2, 5, 10, 15]
+tarjetas = [1, 2, 3, 4, 6, 8]
+replicas = 24
+
+# ---- Límite de agrupación ------------------------------------------------------
+[agrupacion]
+limites = [2, 3, 4, 6, 10, inf]
+demanda_alta = 1.08            # para ver qué pasa con el taller más lleno
+referencia = 4                 # límite con el que se prueba si se suma a otras mejoras
+bases = ["smed", "combinado"]
+replicas = 40
